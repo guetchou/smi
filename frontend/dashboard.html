@@ -25776,18 +25776,13 @@ async function loadRhKpisAvanced() {
 // ── Graphique masse salariale 12 mois glissants ───────────────────
 let _rhChartMasse = null;
 async function loadRhMasseSalariale12Mois() {
-  const now = new Date();
-  const promises = [];
-  const labels = [];
-  for (let i = 11; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    const m = d.getMonth() + 1;
-    const y = d.getFullYear();
-    labels.push(`${MOIS_NOMS[m]?.substring(0,3)||m} ${String(y).slice(2)}`);
-    promises.push(api(`/salaires/rapport-comparatif?mois=${m}&annee=${y}`).catch(() => null));
-  }
-  const results = await Promise.all(promises);
-  const data = results.map(r => r?.masse_nette || r?.total_net || 0);
+  const page = document.getElementById('page-rh-overview');
+  if (!page || page.classList.contains('hidden')) return;
+  const result = await api('/salaires/masse-salariale/evolution');
+  if (page.classList.contains('hidden')) return;
+  const series = result?.evolution_12_mois || [];
+  const labels = series.map(({ mois, annee }) => `${MOIS_NOMS[mois]?.substring(0, 3) || mois} ${String(annee).slice(2)}`);
+  const data = series.map(({ total_net }) => Number(total_net) || 0);
   const subtitle = document.getElementById('rh-masse-subtitle');
   const empty = document.getElementById('rh-chart-masse-empty');
   const hasData = data.some(v => v > 0);

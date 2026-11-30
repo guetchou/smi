@@ -306,6 +306,40 @@ router.get('/rapport', exiger(canRHFinance), (req, res) => {
 
 // ─── Rapport masse salariale comparatif ──────────────────────────────────────
 
+function getEvolutionMasseSalariale(mois, annee) {
+  const debut = new Date(annee, mois - 12, 1);
+  const fin = new Date(annee, mois - 1, 1);
+  const rows = db.prepare(`
+    SELECT mois, annee, COALESCE(SUM(net_a_payer), 0) AS total_net,
+      COALESCE(SUM(brut), 0) AS total_brut,
+      COALESCE(SUM(CASE WHEN statut = 'paye' THEN 1 ELSE 0 END), 0) AS nb_payes
+    FROM bulletins_salaire
+    WHERE type = 'normal'
+      AND (annee > ? OR (annee = ? AND mois >= ?))
+      AND (annee < ? OR (annee = ? AND mois <= ?))
+    GROUP BY annee, mois
+  `).all(debut.getFullYear(), debut.getFullYear(), debut.getMonth() + 1,
+    fin.getFullYear(), fin.getFullYear(), fin.getMonth() + 1);
+  const parMois = new Map(rows.map(row => [row.annee * 12 + row.mois, row]));
+
+  return Array.from({ length: 12 }, (_, i) => {
+    const date = new Date(debut.getFullYear(), debut.getMonth() + i, 1);
+    const mois = date.getMonth() + 1;
+    const annee = date.getFullYear();
+    const row = parMois.get(annee * 12 + mois);
+    return { mois, annee, total_net: row?.total_net ?? 0,
+      total_brut: row?.total_brut ?? 0, nb_payes: row?.nb_payes ?? 0 };
+  });
+}
+
+router.get('/masse-salariale/evolution', (req, res) => {
+  if (!hasRole(req.user, 'admin', 'finance', 'dg', 'rh')) {
+    return res.status(403).json({ error: 'Accès refusé' });
+  }
+  const now = new Date();
+  res.json({ evolution_12_mois: getEvolutionMasseSalariale(now.getMonth() + 1, now.getFullYear()) });
+});
+
 router.get('/rapport-comparatif', (req, res) => {
   if (!hasRole(req.user, 'admin', 'finance', 'dg', 'rh'))
     return res.status(403).json({ error: 'Accès refusé' });
@@ -398,16 +432,6 @@ router.get('/rapport-comparatif', (req, res) => {
     net_a_payer: r.net_a_payer,
   }));
 
-  // Évolution 12 mois glissants pour graphique
-  const evolution12 = [];
-  for (let i = 11; i >= 0; i--) {
-    const d  = new Date(annee, mois - 1 - i, 1);
-    const m_ = d.getMonth() + 1;
-    const a_ = d.getFullYear();
-    const ms = getMasse(m_, a_);
-    evolution12.push({ mois: m_, annee: a_, total_net: ms.total_net, total_brut: ms.total_brut, nb_payes: ms.nb_payes });
-  }
-
   res.json({
     periode: { mois, annee },
     masse: {
@@ -419,7 +443,7 @@ router.get('/rapport-comparatif', (req, res) => {
     },
     par_departement: parDepartement,
     top5_salaires,
-    evolution_12_mois: evolution12,
+    evolution_12_mois: getEvolutionMasseSalariale(mois, annee),
   });
 });
 
