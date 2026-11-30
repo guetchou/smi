@@ -66,6 +66,7 @@ services:
       - DOLIBARR_URL=${DOLIBARR_URL:-}
       - DOLIBARR_API_KEY=${DOLIBARR_API_KEY:-}
       - DOLIBARR_ENTITE=${DOLIBARR_ENTITE:-}
+      - DOLIBARR_CASH_OUT_SYNC_ENABLED=${DOLIBARR_CASH_OUT_SYNC_ENABLED:-0}
     depends_on:
       mysql:
         condition: service_healthy
