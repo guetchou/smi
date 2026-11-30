@@ -106,7 +106,8 @@
   Mode hors-ligne
 </div>
 
-<div class="flex min-h-screen">
+<p id="login-loading" role="status" style="padding: 1rem; text-align: center">Connexion en cours…</p>
+<div id="local-login" class="flex min-h-screen" style="display: none">
 
   <!-- ═══════════════════════════════════════════════
        PANNEAU GAUCHE — Photo + Branding TOP CENTER
@@ -359,23 +360,6 @@
 <script>
 const API = window.location.origin + '/api';
 
-/* Le serveur d'identite, quand il est en service, tient lieu d'ecran de
-   connexion. On lui demande d'abord s'il l'est : rediriger a l'aveugle
-   afficherait une erreur brute le jour ou il ne repond plus. */
-(async function conduireAuServeurDIdentite() {
-  // Un retour en erreur depuis le serveur d'identite ne doit pas y renvoyer
-  // aussitot : ce serait une boucle sans fin.
-  if (new URLSearchParams(location.search).has('local')) return;
-  try {
-    const r = await fetch(API + '/auth/oidc/etat', { cache: 'no-store' });
-    if (!r.ok) return;
-    const { actif } = await r.json();
-    if (actif) location.replace(API + '/auth/oidc/login');
-  } catch (_) {
-    // Injoignable : le formulaire historique reste disponible.
-  }
-})();
-
 // ── Captcha ──────────────────────────────────────────────────────────────────
 let captchaId = null;
 
@@ -400,15 +384,36 @@ async function loadCaptcha() {
 }
 
 document.getElementById('refresh-captcha').addEventListener('click', loadCaptcha);
-loadCaptcha(); // charge dès l'ouverture de la page
+async function choisirConnexion() {
+  // Le retour du SSO peut demander explicitement le mode local.
+  if (!new URLSearchParams(location.search).has('local')) {
+    try {
+      const response = await fetch(API + '/auth/oidc/etat', {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(3000)
+      });
+      if (response.ok && (await response.json()).actif === true) {
+        location.replace(API + '/auth/oidc/login');
+        return;
+      }
+    } catch (_) {
+      // Le mode local reste disponible en cas d'erreur réseau.
+    }
+  }
 
-// ── Déjà connecté ? ──────────────────────────────────────────────────────────
-const saved = localStorage.getItem('tc_token');
-if (saved) {
-  fetch(API + '/health', { headers: { Authorization: 'Bearer ' + saved } })
-    .then(r => r.ok && window.location.replace('/app/tableau-de-bord'))
-    .catch(() => {});
+  document.getElementById('login-loading').hidden = true;
+  document.getElementById('local-login').style.removeProperty('display');
+  loadCaptcha();
+
+  const saved = localStorage.getItem('tc_token');
+  if (saved) {
+    fetch(API + '/health', { headers: { Authorization: 'Bearer ' + saved } })
+      .then(r => r.ok && location.replace('/app/tableau-de-bord'))
+      .catch(() => {});
+  }
 }
+
+choisirConnexion();
 
 // Toggle password
 document.getElementById('toggle-pwd').addEventListener('click', () => {
