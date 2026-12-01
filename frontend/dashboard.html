@@ -3043,6 +3043,31 @@
 #page-dashboard .tb-heros .btn{min-width:78px}
 #page-dashboard .tb-kp .v{line-height:1.25}
 @media(min-width:601px) and (max-width:1200px){#app-topbar{flex-wrap:wrap;gap:8px}#app-topbar>div:first-child{flex:0 0 auto;max-width:100%}#app-topbar>div:last-child{width:auto!important;max-width:100%;flex:1 1 440px;flex-wrap:wrap;justify-content:flex-end}}
+
+#header-dec-approval {
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  flex: none;
+  min-height: 2.5rem;
+  padding: .5rem .75rem;
+  border: 1px solid transparent;
+  border-radius: .75rem;
+  background: var(--c-primary, #1a50d9);
+  color: #fff;
+  box-shadow: 0 2px 5px rgb(15 23 42 / 18%);
+  font-size: .8125rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#header-dec-approval:not([hidden]) { display: inline-flex; }
+#header-dec-approval:hover { filter: brightness(.92); }
+#header-dec-approval:focus-visible { outline: 2px solid var(--c-primary, #1a50d9); outline-offset: 3px; }
+@media (max-width: 640px) {
+  #header-dec-approval { width: 2.5rem; padding: .375rem; }
+  #header-dec-approval span { display: none; }
+}
 </style>
 
 <style>
@@ -3183,6 +3208,10 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
       Hors ligne
     </div>
 
+    <button type="button" id="header-dec-approval" hidden onclick="openDecaissements(true)" aria-label="Décaissements à approuver">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="m8 14 3 3 5-5"/></svg>
+      <span>À approuver</span>
+    </button>
     <!-- Zone actions contextuelles (pilotée par showPage) -->
     <div id="topbar-actions" class="flex items-center gap-2">
       <!-- POINTAGE : visible sur tous les écrans, jamais masqué par updateTopbarActions -->
@@ -4358,11 +4387,14 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
         <div class="flex items-center justify-between mb-2">
           <div class="min-w-0">
             <div class="flex items-center gap-2">
-              <span class="text-xs font-bold text-amber-500 uppercase tracking-wider">Décaissements non payés</span>
+              <span id="dec-pending-title" class="text-xs font-bold text-amber-500 uppercase tracking-wider">Décaissements non payés</span>
               <span id="dec-pending-count" class="badge bg-amber-500/20 text-amber-400"></span>
             </div>
           </div>
-          <button onclick="loadPendingDec()" class="text-xs text-slate-500 hover:text-slate-900">Actualiser</button>
+          <div class="flex items-center gap-3">
+            <button type="button" id="dec-pending-all" hidden onclick="openDecaissements(false)" class="text-xs text-slate-600 hover:text-slate-900">Tous les décaissements</button>
+            <button type="button" onclick="loadPendingDec()" class="text-xs text-slate-500 hover:text-slate-900">Actualiser</button>
+          </div>
         </div>
         <div class="card rounded-2xl overflow-x-auto">
           <table class="w-full text-sm">
@@ -9614,6 +9646,8 @@ function canManageAccessFrontend() {
 
 // ─── Masquage éléments UI selon rôle (appliqué au chargement) ────────────────
 function applyRoleUI() {
+  const decApproval = document.getElementById('header-dec-approval');
+  if (decApproval) decApproval.hidden = !canAccessPage('operations') || !canApproveDec();
   // Boutons Finance seulement
   ['btn-valider-tous', 'btn-payer-tous'].forEach(id => {
     const el = document.getElementById(id);
@@ -10392,7 +10426,7 @@ function showPage(name, options = {}) {
   if (name === 'operations') {
     if (_opsActiveFilter) setOpsFilter(_opsActiveFilter);
     else { opsOffset = 0; _opsUseDefaultScope = true; loadOperations(); }
-    loadPendingDec();
+    if (!options.skipPendingDec) loadPendingDec();
     loadOperationSyncErrors();
   }
   if (name === 'comptabilite-dashboard') {
@@ -11850,20 +11884,29 @@ function decValidableParMoi(o) {
   return !((initiateur && initiateur === moi) || (soumetteur && soumetteur === moi));
 }
 let _decPendingForceVisible = false;
-async function openDecaissements() {
+async function openDecaissements(approvalOnly = canApproveDec()) {
   _decPendingForceVisible = true;
-  showPage('operations');
+  const section = document.getElementById('dec-pending-section');
+  if (section) section.dataset.approvalOnly = String(approvalOnly);
+  const title = document.getElementById('dec-pending-title');
+  if (title) title.textContent = approvalOnly ? 'Décaissements à approuver' : 'Décaissements non payés';
+  const all = document.getElementById('dec-pending-all');
+  if (all) all.hidden = !approvalOnly;
+  showPage('operations', { skipPendingDec: true });
   await loadPendingDec();
   document.getElementById('dec-pending-section')?.scrollIntoView({ behavior: 'auto', block: 'start' });
   return false;
 }
 
 async function loadPendingDec() {
-  const consultationAdmin = hasExactRole('admin');
-  const rows = await api(consultationAdmin
-    ? '/operations/decaissements/pending'
-    : '/operations/decaissements/pending?scope=actionable');
   const section = document.getElementById('dec-pending-section');
+  const approvalOnly = section?.dataset?.approvalOnly === 'true';
+  const consultationAdmin = hasExactRole('admin');
+  const rows = await api(approvalOnly
+    ? '/operations/decaissements/pending?scope=approval'
+    : consultationAdmin ? '/operations/decaissements/pending'
+      : '/operations/decaissements/pending?scope=actionable');
+  if (approvalOnly !== (section?.dataset?.approvalOnly === 'true')) return;
   const countEl = document.getElementById('dec-pending-count');
   const tbody   = document.getElementById('dec-pending-tbody');
   /* Le badge lateral #badge-ops n'a qu'un seul ecrivain : pollPendingBadge, qui
@@ -11892,15 +11935,15 @@ async function loadPendingDec() {
      plafonnee, la pastille doit dire combien il y en a vraiment. Le compteur
      applique exactement les memes criteres que la liste — les deux passent par
      criteriesFileActionnable, voir backend/services/decaissement-file.js. */
-  const compteur = consultationAdmin ? null : await api('/operations/decaissements/pending-count').catch(() => null);
-  countEl.textContent = consultationAdmin && rows.length >= 200 ? '200 premières lignes' : (compteur?.count != null ? compteur.count : rows.length);
+  const compteur = approvalOnly || consultationAdmin ? null : await api('/operations/decaissements/pending-count').catch(() => null);
+  countEl.textContent = (approvalOnly || consultationAdmin) && rows.length >= 200 ? '200 premières lignes' : (compteur?.count != null ? compteur.count : rows.length);
   tbody.innerHTML = rows.map(o => {
     const statut = o.dec_statut || 'brouillon';
     const badge  = `<span class="badge ${DEC_STATUT_CLASS[statut] || ''}">${DEC_STATUT_LABELS[statut] || statut}</span>`;
-    const btnSoumettre = statut === 'brouillon' && canSubmitDec()
+    const btnSoumettre = statut === 'brouillon' && canSubmitDec() && Number(o.created_by) === Number(currentUser?.id)
       ? `<button onclick="decAction(${o.id},'soumettre')" class="btn btn-soumettre text-xs">Soumettre</button>` : '';
     const btnValider = statut === 'soumis' && canApproveDec() && decValidableParMoi(o)
-      ? `<button onclick="decAction(${o.id},'valider')" class="btn btn-valider text-xs">Valider</button>` : '';
+      ? `<button onclick="decAction(${o.id},'valider')" class="btn btn-valider text-xs">Approuver</button>` : '';
     const btnRejeter = ['soumis','valide'].includes(statut) && canApproveDec()
       ? `<button onclick="decRejeter(${o.id})" class="btn btn-danger text-xs py-1 px-2">Rejeter</button>` : '';
     const btnResoumettre = statut === 'rejete'
@@ -11945,7 +11988,7 @@ async function decAction(id, action) {
   if (!decIdentifiantExploitable(id)) { showToast('Décaissement non trouvé', 'error'); return; }
   const labels = { soumettre:'soumis', valider:'validé', payer:'payé' };
   const methods = { soumettre:'PUT', valider:'PUT', payer:'POST' };
-  const actionLabels2 = { soumettre:'Soumettre', valider:'Valider', payer:'Payer' };
+  const actionLabels2 = { soumettre:'Soumettre', valider:'Approuver', payer:'Payer' };
   if (!await showConfirm(`Passer ce décaissement en statut « ${labels[action] || action} » ?`, actionLabels2[action] || 'Confirmer', actionLabels2[action] || 'Confirmer', action === 'payer' ? 'btn-success' : 'btn-primary')) return;
   await withLock(`dec-${id}-${action}`, async () => {
     const res = await api(`/operations/${id}/${action}`, { method: methods[action], body: '{}' });

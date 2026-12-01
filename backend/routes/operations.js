@@ -1417,10 +1417,14 @@ router.get('/decaissements/pending-count', async (req, res) => {
 
 // ─── GET /decaissements/pending — Liste en attente (hors journal) ────────────
 router.get('/decaissements/pending', async (req, res) => {
+  const approvalOnly = req.query.scope === 'approval';
+  if (approvalOnly && !await canApproveDec(req.user)) return res.json([]);
   const actionableOnly = req.query.scope === 'actionable';
   // Les trois droits s'additionnent : ses propres brouillons, plus ce qu'il
   // approuve, plus ce qu'il paie. Voir backend/services/decaissement-file.js.
-  const criteres = actionableOnly
+  const criteres = approvalOnly
+    ? { sql: "(o.dec_statut = 'soumis' AND o.statut <> 'annule' AND COALESCE(o.created_by, 0) <> ? AND COALESCE(o.submitted_by, 0) <> ?)", params: [req.user.id, req.user.id] }
+    : actionableOnly
     ? criteresFileActionnable({
         peutEcrire: await canWrite(req.user),
         peutApprouver: await canApproveDec(req.user),
