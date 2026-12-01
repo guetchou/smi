@@ -55,6 +55,19 @@ if (getenv('JOURNAL')) {
 $_GET = $_REQUEST = $params;
 $_SERVER['REQUEST_METHOD'] = 'GET';
 
+// Dolibarr attribue les numéros de pièce par entité. Partager le verrou
+// du module SMI avant d'entrer dans l'écran natif qui écrit au grand livre.
+if (getenv('ACTION') === 'writebookkeeping') {
+	$verrou = hash('sha256', 'smi-piece:'.(int) $conf->entity);
+	$resverrou = $db->query("SELECT GET_LOCK('".$verrou."', 5) AS acquired");
+	$prise = $resverrou ? $db->fetch_object($resverrou) : null;
+	if (!$prise || (int) $prise->acquired !== 1) {
+		$sortie('erreur', ['grand livre occupé : le prochain passage réessaiera']);
+		exit(1);
+	}
+	// La connexion garde le verrou jusqu'à la fin du processus CLI.
+}
+
 // Les écrans rangent leurs messages dans la session ; on les rend à la sortie.
 register_shutdown_function(function () use ($sortie) {
 	while (ob_get_level()) ob_end_clean();
