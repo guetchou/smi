@@ -92,22 +92,26 @@ async function createParapheurInTransaction(tx, payload) {
   `, [payload.ref_source_table, payload.ref_source_id]);
   if (duplicate) return duplicate.id;
 
+  const transmis = payload.transmis_par_id != null;
   const r = await tx.execute(`
     INSERT INTO parapheur
       (type, titre, initiateur_id, priorite, statut, echeance_legale,
-       montant, pieces_jointes, note_assistante, ref_source_table, ref_source_id)
-    VALUES (?, ?, ?, ?, 'en_attente_assistante', ?, ?, ?, ?, ?, ?)
+       montant, pieces_jointes, note_assistante, ref_source_table, ref_source_id, transmis_par_id, transmis_par_role)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `, [
     payload.type,
     payload.titre,
     payload.initiateur_id,
     payload.priorite || 'normal',
+    transmis ? 'transmis_dg' : 'en_attente_assistante',
     null,
     payload.montant || null,
     null,
     null,
     payload.ref_source_table,
     payload.ref_source_id,
+    payload.transmis_par_id ?? null,
+    transmis ? 'titulaire' : null,
   ]);
 
   const parapheurId = r.insertId;
@@ -118,6 +122,13 @@ async function createParapheurInTransaction(tx, payload) {
       (parapheur_id, acteur_id, acteur_role, action_type, commentaire, is_interim)
     VALUES (?, ?, 'service', 'soumis', 'creation obligatoire', 0)
   `, [parapheurId, payload.initiateur_id]);
+  if (transmis) {
+    await tx.execute(`
+      INSERT INTO parapheur_actions
+        (parapheur_id, acteur_id, acteur_role, action_type, is_interim)
+      VALUES (?, ?, 'assistante_direction', 'transmis_dg', 0)
+    `, [parapheurId, payload.transmis_par_id]);
+  }
 
   return parapheurId;
 }
@@ -459,6 +470,7 @@ router.put('/:id/soumettre', async (req, res, next) => {
         type: 'decaissement',
         titre: `Décaissement — ${op.libelle} (${fmt(op.montant)} XAF)`,
         initiateur_id: req.user.id,
+        transmis_par_id: hasRole(req.user, 'assistante_direction') ? req.user.id : null,
         montant: op.montant,
         ref_source_table: 'operations',
         ref_source_id: op.id,
