@@ -7601,6 +7601,13 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
 .pdd-icon:focus-visible { outline:2px solid #245eb5; outline-offset:2px; }
 .pdd-icon-danger { color:#a5283b; background:#fff0f2; }
 .pdd-icon-danger:hover { background:#fbdde3; }
+.pdd-icon { flex:none; min-width:44px; } #parapheur-list .pdd-actions { min-width:96px; justify-content:flex-end; } #parapheur-list .pdd-actions > span { min-width:0; text-align:right; overflow-wrap:anywhere; }
+@media (max-width:640px) {
+  #parapheur-list :has(> .pdd-actions) { flex-wrap:wrap; }
+  #parapheur-list :has(> .pdd-actions) > :first-child { flex-basis:100%; }
+  #parapheur-list .pdd-actions { flex:1 1 100%; }
+  #parapheur-list .pdd-actions > span { margin-right:auto; text-align:left; flex:1 1 145px; }
+}
 @media(max-width:600px) { #parapheur-detail-drawer { padding:0; } .pdd-panel { width:100%;border-radius:0;border:0; } }
 </style>
     <div id="parapheur-detail-drawer" class="hidden" onclick="if(event.target===this)closeParapheurDetail()"
