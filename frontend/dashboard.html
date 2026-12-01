@@ -3044,30 +3044,50 @@
 #page-dashboard .tb-kp .v{line-height:1.25}
 @media(min-width:601px) and (max-width:1200px){#app-topbar{flex-wrap:wrap;gap:8px}#app-topbar>div:first-child{flex:0 0 auto;max-width:100%}#app-topbar>div:last-child{width:auto!important;max-width:100%;flex:1 1 440px;flex-wrap:wrap;justify-content:flex-end}}
 
-#header-dec-approval {
+#header-cash-movements,
+.parapheur-cash-approve {
+  position: relative;
   align-items: center;
   justify-content: center;
-  gap: .5rem;
   flex: none;
-  min-height: 2.5rem;
-  padding: .5rem .75rem;
+  width: 2.625rem;
+  height: 2.625rem;
   border: 1px solid transparent;
   border-radius: .75rem;
-  background: var(--c-primary, #1a50d9);
-  color: #fff;
-  box-shadow: 0 2px 5px rgb(15 23 42 / 18%);
-  font-size: .8125rem;
-  font-weight: 700;
-  white-space: nowrap;
   cursor: pointer;
+  transition: background-color .15s ease, color .15s ease;
 }
-#header-dec-approval:not([hidden]) { display: inline-flex; }
-#header-dec-approval:hover { filter: brightness(.92); }
-#header-dec-approval:focus-visible { outline: 2px solid var(--c-primary, #1a50d9); outline-offset: 3px; }
-@media (max-width: 640px) {
-  #header-dec-approval { width: 2.5rem; padding: .375rem; }
-  #header-dec-approval span { display: none; }
+#header-cash-movements {
+  color: #fff;
+  background: var(--c-primary, #1a50d9);
+  box-shadow: 0 2px 5px rgb(15 23 42 / 18%);
 }
+#header-cash-movements:not([hidden]), .parapheur-cash-approve { display: inline-flex; }
+#header-cash-movements:hover { filter: brightness(.92); }
+.parapheur-cash-approve { color: #047857; background: #ecfdf5; border-color: #a7f3d0; }
+.parapheur-cash-approve:hover { background: #d1fae5; }
+#header-cash-movements:focus-visible, .parapheur-cash-approve:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -4px;
+}
+#header-cash-movements::after, .parapheur-cash-approve::after {
+  content: attr(aria-label);
+  z-index: 20;
+  pointer-events: none;
+  position: absolute;
+  top: calc(100% + .375rem);
+  right: 0;
+  padding: .375rem .5rem;
+  border-radius: .375rem;
+  background: #0f172a;
+  color: #fff;
+  font-size: .75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  visibility: hidden;
+}
+#header-cash-movements:hover::after, #header-cash-movements:focus-visible::after,
+.parapheur-cash-approve:hover::after, .parapheur-cash-approve:focus-visible::after { visibility: visible; }
 </style>
 
 <style>
@@ -3208,9 +3228,8 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
       Hors ligne
     </div>
 
-    <button type="button" id="header-dec-approval" hidden onclick="openDecaissements(true)" aria-label="Décaissements à approuver">
-      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="m8 14 3 3 5-5"/></svg>
-      <span>À approuver</span>
+    <button type="button" id="header-cash-movements" hidden onclick="showPage('operations')" aria-label="Mouvements caisse/banque">
+      <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 10h10m-3-3 3 3-3 3M17 15H7m3-3-3 3 3 3"/></svg>
     </button>
     <!-- Zone actions contextuelles (pilotée par showPage) -->
     <div id="topbar-actions" class="flex items-center gap-2">
@@ -9646,8 +9665,8 @@ function canManageAccessFrontend() {
 
 // ─── Masquage éléments UI selon rôle (appliqué au chargement) ────────────────
 function applyRoleUI() {
-  const decApproval = document.getElementById('header-dec-approval');
-  if (decApproval) decApproval.hidden = !canAccessPage('operations') || !canApproveDec();
+  const cashMovements = document.getElementById('header-cash-movements');
+  if (cashMovements) cashMovements.hidden = !canAccessPage('operations');
   // Boutons Finance seulement
   ['btn-valider-tous', 'btn-payer-tous'].forEach(id => {
     const el = document.getElementById(id);
@@ -12005,8 +12024,17 @@ async function decAction(id, action) {
         const statutLabel = res.dec_statut === 'valide' ? 'validé, prêt au paiement' : (labels[action] || action);
         showToast(`Décaissement ${statutLabel}`, 'success');
       }
-      loadPendingDec();
-      if (action === 'payer') loadOperations(); // impact journal
+      if (typeof _activePage !== 'undefined' && _activePage === 'parapheur') {
+        const drawer = document.getElementById('parapheur-detail-drawer');
+        if (drawer && !drawer.classList.contains('hidden')) {
+          drawer.classList.add('hidden');
+          drawer.classList.remove('flex');
+        }
+        await Promise.all([refreshParapheurFile(), updateParapheurNavBadge()]);
+      } else {
+        loadPendingDec();
+        if (action === 'payer') loadOperations();
+      }
     }
   });
 }
@@ -26910,6 +26938,18 @@ async function parapheurValiderRetour() {
   if (r?.ok) { showToast('Retour assistante validé', 'success'); loadParapheur(); }
 }
 
+function parapheurCashApprovalButton(p) {
+  const operationId = Number(p?.ref_source_id);
+  if (p?.type !== 'decaissement' || p.ref_source_table !== 'operations'
+    || p.operation_annulee || !['transmis_dg', 'delegue', 'en_avis'].includes(p.statut)
+    || !canApproveDec() || Number(p.initiateur_id) === Number(currentUser?.id)
+    || !Number.isSafeInteger(operationId) || operationId <= 0) return '';
+  return `<button type="button" class="parapheur-cash-approve" aria-label="Approuver le décaissement"
+    onclick="decAction(${operationId},'valider')">
+    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></svg>
+  </button>`;
+}
+
 function renderParapheurList() {
   const el = document.getElementById('parapheur-list');
   if (!el) return;
@@ -26951,10 +26991,11 @@ function renderParapheurList() {
 
     // Actions DG inline
     let actionsHtml = '';
+    const cashOperation = p.type === 'decaissement' && p.ref_source_table === 'operations';
     if (!p.operation_annulee && isDG && ['transmis_dg','delegue','en_avis'].includes(p.statut)) {
       actionsHtml = `
         <div class="flex flex-wrap gap-1.5 mt-3 pt-3 border-t border-slate-100">
-          <button onclick="parapheurAction(${p.id},'approuver')" class="px-3 py-1.5 bg-green-600 text-white text-xs font-semibold rounded-lg hover:bg-green-700 flex items-center gap-1">✅ Approuver</button>
+          ${cashOperation ? '' : `<button onclick="parapheurAction(${p.id},'approuver')" class="px-3 py-1.5 bg-green-600 text-white text-xs font-semibold rounded-lg hover:bg-green-700 flex items-center gap-1">✅ Approuver</button>`}
           <button onclick="parapheurAction(${p.id},'rejeter')" class="px-3 py-1.5 bg-red-600 text-white text-xs font-semibold rounded-lg hover:bg-red-700 flex items-center gap-1">❌ Rejeter</button>
           <button onclick="parapheurAction(${p.id},'eclaircissement')" class="px-3 py-1.5 bg-sky-100 text-sky-700 border border-sky-200 text-xs font-semibold rounded-lg hover:bg-sky-200 flex items-center gap-1">💬 Éclaircissement</button>
           <button onclick="parapheurAction(${p.id},'correction')" class="px-3 py-1.5 bg-orange-100 text-orange-700 border border-orange-200 text-xs font-semibold rounded-lg hover:bg-orange-200 flex items-center gap-1">✏️ Correction</button>
@@ -26998,6 +27039,7 @@ function renderParapheurList() {
             </div>
             ${noteHtml}
           </div>
+          ${parapheurCashApprovalButton(p)}
           <button onclick="openParapheurDetail(${p.id})" class="flex-shrink-0 text-xs text-blue-600 hover:text-blue-700 font-medium border border-blue-200 px-2 py-1 rounded-lg hover:bg-blue-50">Détail</button>
         </div>
         ${actionsHtml}
@@ -27168,7 +27210,8 @@ async function openParapheurDetail(id) {
       ${p.echeance_legale ? `<div><span class="text-slate-400">Échéance légale</span><br><strong>${p.echeance_legale}</strong></div>` : ''}
       ${p.note_assistante ? `<div class="col-span-2"><span class="text-slate-400">Note assistante</span><br><em>${p.note_assistante}</em>${p.transmis_par_role==='interim'?' <span class="text-xs bg-amber-100 text-amber-700 px-1 rounded">intérim</span>':''}</div>` : ''}
     </div>
-    <h4 class="font-semibold text-slate-700 text-sm mb-2">Historique des actions</h4>
+    ${parapheurCashApprovalButton(p)}
+    <h4 class="font-semibold text-slate-700 text-sm mb-2 mt-3">Historique des actions</h4>
     <div class="bg-slate-50 rounded-xl p-3">${actionsHtml}</div>`;
   drawer.classList.remove('hidden');
   drawer.classList.add('flex');
