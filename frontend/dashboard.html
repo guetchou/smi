@@ -3217,8 +3217,8 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
     </button>
     <div class="min-w-0">
-      <h1 id="page-title" class="text-lg font-bold text-slate-900 truncate">Tableau de bord</h1>
-      <p id="page-subtitle" class="text-xs text-slate-400 mt-0.5 truncate">Vue d'ensemble de la caisse</p>
+      <h1 id="page-title" class="text-lg font-bold text-slate-900 truncate">Tala SMI</h1>
+      <p id="page-subtitle" class="text-xs text-slate-400 mt-0.5 truncate"></p>
     </div>
   </div>
   <div class="flex items-center justify-end gap-2 flex-shrink-0">
@@ -3408,7 +3408,7 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
   <nav class="flex-1 p-3 overflow-y-auto" id="main-nav">
 
     <!-- Tableau de bord -->
-    <a href="javascript:void(0)" onclick="return showPage('dashboard')" class="nav-link active flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-slate-700 cursor-pointer mb-1" data-page="dashboard">
+    <a href="javascript:void(0)" onclick="return showPage('dashboard')" class="nav-link flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-slate-700 cursor-pointer mb-1" data-page="dashboard">
       <svg class="w-4 h-4 flex-shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor"><rect x="3" y="3" width="7" height="7" rx="1" stroke-width="2"/><rect x="14" y="3" width="7" height="7" rx="1" stroke-width="2"/><rect x="3" y="14" width="7" height="7" rx="1" stroke-width="2"/><rect x="14" y="14" width="7" height="7" rx="1" stroke-width="2"/></svg>
       <span>Tableau de bord</span>
     </a>
@@ -3661,7 +3661,7 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
   <div id="app-page-container" class="flex-1 overflow-y-auto p-6">
 
     <!-- === PAGE DASHBOARD === -->
-    <div id="page-dashboard" class="fade-in">
+    <div id="page-dashboard" class="fade-in hidden">
 
       <!-- ═══ VUE RÔLE — zone personnalisée selon le rôle connecté ═══ -->
       <!-- ═══ TÊTE DE PAGE — parti 1 validé le 02/09/2026 ═══
@@ -26938,6 +26938,20 @@ async function parapheurValiderRetour() {
   if (r?.ok) { showToast('Retour assistante validé', 'success'); loadParapheur(); }
 }
 
+function parapheurCashApprovalBlock(p) {
+  if (p?.type !== 'decaissement' || p.ref_source_table !== 'operations' || p.operation_annulee) return '';
+  const action = parapheurCashApprovalButton(p);
+  if (action) return action;
+  const own = Number(p.initiateur_id) === Number(currentUser?.id);
+  if (own && ['en_attente_assistante', 'transmis_dg', 'delegue', 'en_avis'].includes(p.statut)) {
+    return '<span class="text-xs text-slate-600">Approbation par une autre personne habilitée</span>';
+  }
+  if (p.statut === 'en_attente_assistante' && canApproveDec()) {
+    return '<span class="text-xs text-slate-600">À transmettre par l’assistante de direction</span>';
+  }
+  return '';
+}
+
 function parapheurCashApprovalButton(p) {
   const operationId = Number(p?.ref_source_id);
   if (p?.type !== 'decaissement' || p.ref_source_table !== 'operations'
@@ -27039,7 +27053,7 @@ function renderParapheurList() {
             </div>
             ${noteHtml}
           </div>
-          ${parapheurCashApprovalButton(p)}
+          ${parapheurCashApprovalBlock(p)}
           <button onclick="openParapheurDetail(${p.id})" class="flex-shrink-0 text-xs text-blue-600 hover:text-blue-700 font-medium border border-blue-200 px-2 py-1 rounded-lg hover:bg-blue-50">Détail</button>
         </div>
         ${actionsHtml}
@@ -27210,7 +27224,7 @@ async function openParapheurDetail(id) {
       ${p.echeance_legale ? `<div><span class="text-slate-400">Échéance légale</span><br><strong>${p.echeance_legale}</strong></div>` : ''}
       ${p.note_assistante ? `<div class="col-span-2"><span class="text-slate-400">Note assistante</span><br><em>${p.note_assistante}</em>${p.transmis_par_role==='interim'?' <span class="text-xs bg-amber-100 text-amber-700 px-1 rounded">intérim</span>':''}</div>` : ''}
     </div>
-    ${parapheurCashApprovalButton(p)}
+    ${parapheurCashApprovalBlock(p)}
     <h4 class="font-semibold text-slate-700 text-sm mb-2 mt-3">Historique des actions</h4>
     <div class="bg-slate-50 rounded-xl p-3">${actionsHtml}</div>`;
   drawer.classList.remove('hidden');
