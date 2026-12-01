@@ -7588,15 +7588,33 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
       </div>
     </div>
 
-    <!-- Drawer détail parapheur -->
-    <div id="parapheur-detail-drawer" class="hidden fixed inset-0 z-50 items-center justify-end bg-black/30" onclick="if(event.target===this)this.classList.add('hidden')">
-      <div class="w-full max-w-xl h-full bg-white shadow-2xl flex flex-col overflow-hidden">
-        <div class="flex items-center justify-between px-5 py-4 border-b border-slate-100">
-          <h3 class="font-bold text-slate-900">Détail de la demande</h3>
-          <button onclick="document.getElementById('parapheur-detail-drawer').classList.add('hidden')" class="text-slate-400 hover:text-slate-600">✕</button>
-        </div>
-        <div id="pdd-content" class="flex-1 overflow-y-auto p-5"></div>
-      </div>
+    <style>
+#parapheur-detail-drawer { position:fixed; inset:0; z-index:50; display:flex; justify-content:flex-end; padding:12px; background:#111e3340; }
+#parapheur-detail-drawer.hidden { display:none; }
+.pdd-panel { box-sizing:border-box; display:flex; flex-direction:column; width:min(100%, 460px); min-width:0; overflow:hidden; border:1px solid #d7e0ec; border-radius:18px; background:#fff; color:#14243a; box-shadow:-12px 0 40px #14243a20; }
+.pdd-header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 20px; border-bottom:1px solid #e2e8f0; font-weight:650; }
+#pdd-content { padding:20px; overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere; }
+.pdd-facts { padding:14px; border:1px solid #e2e8f0; border-radius:10px; background:#f7f9fc; }
+.pdd-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.pdd-icon { display:inline-grid; place-items:center; width:44px; height:44px; border:0; border-radius:10px; background:#edf3fb; color:#17457d; cursor:pointer; }
+.pdd-icon:hover { background:#dce9fa; }
+.pdd-icon:focus-visible { outline:2px solid #245eb5; outline-offset:2px; }
+.pdd-icon-danger { color:#a5283b; background:#fff0f2; }
+.pdd-icon-danger:hover { background:#fbdde3; }
+@media(max-width:600px) { #parapheur-detail-drawer { padding:0; } .pdd-panel { width:100%;border-radius:0;border:0; } }
+</style>
+    <div id="parapheur-detail-drawer" class="hidden" onclick="if(event.target===this)closeParapheurDetail()"
+         onkeydown="handleParapheurDetailKeys(event)">
+      <section class="pdd-panel" role="dialog" aria-modal="true" aria-labelledby="pdd-label">
+        <header class="pdd-header">
+          <h3 id="pdd-label">Détail de la demande</h3>
+          <button id="pdd-close" type="button" class="pdd-icon" aria-label="Fermer le détail" title="Fermer le détail"
+                  onclick="closeParapheurDetail()">
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+        </header>
+        <div id="pdd-content"></div>
+      </section>
     </div>
 
     <!-- === PAGE PARAMÈTRES === -->
@@ -26095,7 +26113,7 @@ const PARAPHEUR_TYPES = {
 };
 
 const PARAPHEUR_STATUTS = {
-  brouillon:'Brouillon',en_attente_assistante:'En attente assistante',
+  brouillon:'Brouillon',en_attente_assistante:'À transmettre par l’assistante de direction',
   transmis_dg:'Transmis au DG',approuve:'Approuvé',rejete:'Rejeté',
   en_correction:'En correction',delegue:'Délégué',en_avis:'En attente avis'
 };
@@ -26947,9 +26965,6 @@ function parapheurCashApprovalBlock(p) {
   if (own && ['en_attente_assistante', 'transmis_dg', 'delegue', 'en_avis'].includes(p.statut)) {
     return '<span class="text-xs text-slate-600">Approbation par une autre personne habilitée</span>';
   }
-  if (p.statut === 'en_attente_assistante' && canApproveDec()) {
-    return '<span class="text-xs text-slate-600">À transmettre par l’assistante de direction</span>';
-  }
   return '';
 }
 
@@ -27054,8 +27069,13 @@ function renderParapheurList() {
             </div>
             ${noteHtml}
           </div>
-          ${parapheurCashApprovalBlock(p)}
-          <button onclick="openParapheurDetail(${p.id})" class="flex-shrink-0 text-xs text-blue-600 hover:text-blue-700 font-medium border border-blue-200 px-2 py-1 rounded-lg hover:bg-blue-50">Détail</button>
+          <div class="pdd-actions">
+            ${parapheurCashApprovalBlock(p)}
+            ${parapheurCancelButton(p)}
+            <button type="button" onclick="openParapheurDetail(${Number(p.id)})" class="pdd-icon" aria-label="Ouvrir le détail" title="Ouvrir le détail">
+              <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+            </button>
+          </div>
         </div>
         ${actionsHtml}
       </div>`;
@@ -27194,17 +27214,48 @@ async function saveParapheurAvis() {
   }
 }
 
+function parapheurCancelButton(p) {
+  const operationId = Number(p.ref_source_id);
+  const canCancel = p.type === 'decaissement' && p.ref_source_table === 'operations'
+    && Number(p.operation_annulable) === 1 && hasRole('admin', 'dg', 'finance')
+    && Number.isSafeInteger(operationId) && operationId > 0;
+  if (!canCancel) return '';
+  return `<button type="button" class="pdd-icon pdd-icon-danger" aria-label="Annuler le décaissement"
+    title="Annuler le décaissement" onclick="cancelParapheurCashOperation(${operationId}, ${Number(p.id)})">
+    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="m6 18 12-12"/></svg>
+  </button>`;
+}
+
+let parapheurDetailTrigger;
+function closeParapheurDetail() {
+  document.getElementById('parapheur-detail-drawer').classList.add('hidden');
+  if (parapheurDetailTrigger?.isConnected) parapheurDetailTrigger.focus();
+}
+
+function handleParapheurDetailKeys(event) {
+  if (event.key === 'Escape') {
+    event.stopPropagation();
+    closeParapheurDetail();
+    return;
+  }
+  if (event.key !== 'Tab') return;
+  const buttons = [...event.currentTarget.querySelectorAll('button:not([disabled])')];
+  const first = buttons[0];
+  const last = buttons.at(-1);
+  if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+  }
+}
+
 async function openParapheurDetail(id) {
+  const trigger = document.activeElement;
   const r = await api(`/parapheur/${id}`);
   if (!r?.data) return;
   const p = r.data;
   const typeLib = PARAPHEUR_TYPES[p.type] || p.type;
   const status = p.operation_annulee ? 'annule' : p.statut;
   const statLib = p.operation_annulee ? 'Décaissement annulé' : (PARAPHEUR_STATUTS[status] || status);
-  const operationId = Number(p.ref_source_id);
-  const canCancel = p.type === 'decaissement' && p.ref_source_table === 'operations'
-    && Number(p.operation_annulable) === 1 && hasRole('admin', 'dg', 'finance')
-    && Number.isSafeInteger(operationId) && operationId > 0;
   const actionsHtml = (p.actions || []).map(a => `
     <div class="flex items-start gap-2 text-xs py-2 border-b border-slate-100 last:border-0">
       <span class="w-28 text-slate-400 flex-shrink-0">${(a.created_at||'').substring(0,16)}</span>
@@ -27223,7 +27274,7 @@ async function openParapheurDetail(id) {
       <span class="text-xs px-2 py-1 rounded-full ${PARAPHEUR_PRIORITE_CSS[p.priorite]||''}">${p.priorite}</span>
       <span class="text-xs px-2 py-1 bg-slate-100 text-slate-600 rounded-full">${typeLib}</span>
     </div>
-    <div class="grid grid-cols-2 gap-3 text-sm mb-4">
+    <div class="pdd-facts grid grid-cols-2 gap-3 text-sm mb-4">
       <div><span class="text-slate-400">Initiateur</span><br><strong>${p.initiateur_nom||'—'}</strong></div>
       <div><span class="text-slate-400">Date soumission</span><br><strong>${(p.created_at||'').substring(0,10)}</strong></div>
       ${p.montant ? `<div><span class="text-slate-400">Montant</span><br><strong>${Number(p.montant).toLocaleString('fr-FR')} XAF</strong></div>` : ''}
@@ -27231,17 +27282,19 @@ async function openParapheurDetail(id) {
       ${p.note_assistante ? `<div class="col-span-2"><span class="text-slate-400">Note assistante</span><br><em>${p.note_assistante}</em>${p.transmis_par_role==='interim'?' <span class="text-xs bg-amber-100 text-amber-700 px-1 rounded">intérim</span>':''}</div>` : ''}
     </div>
     ${parapheurCashApprovalBlock(p)}
-    ${canCancel ? `<div class="mt-3"><button type="button" class="btn btn-secondary btn-xs"
-      onclick="cancelParapheurCashOperation(${operationId}, ${Number(p.id)})">Annuler le décaissement</button></div>` : ''}
+    <div class="pdd-actions mt-3">${parapheurCancelButton(p)}</div>
     <h4 class="font-semibold text-slate-700 text-sm mb-2 mt-3">Historique des actions</h4>
     <div class="bg-slate-50 rounded-xl p-3">${actionsHtml}</div>`;
+  if (drawer.classList.contains('hidden')) parapheurDetailTrigger = trigger;
   drawer.classList.remove('hidden');
-  drawer.classList.add('flex');
+  document.getElementById('pdd-close').focus();
 }
 
 async function cancelParapheurCashOperation(operationId, requestId) {
   if (!await decAnnuler(operationId)) return;
-  await Promise.all([refreshParapheurFile(), openParapheurDetail(requestId)]);
+  const drawer = document.getElementById('parapheur-detail-drawer');
+  const redraw = !drawer.classList.contains('hidden');
+  await Promise.all([refreshParapheurFile(), updateParapheurNavBadge(), redraw ? openParapheurDetail(requestId) : null]);
 }
 
 async function loadParapheurAlertesEcheances() {

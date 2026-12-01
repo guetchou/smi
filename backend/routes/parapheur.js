@@ -204,7 +204,10 @@ router.get('/', async (req, res) => {
 
     if (requireAnyRole(req.user, 'admin')) {
       rows = await db.query(`
-        SELECT p.*, CASE WHEN source_operation.statut='annule' THEN 1 ELSE 0 END AS operation_annulee,
+        SELECT p.*, CASE WHEN source_operation.statut='annule' THEN 1 ELSE 0 END AS operation_annulee, CASE WHEN source_operation.type_op='decaissement'
+                       AND source_operation.statut NOT IN ('annule','valide')
+                       AND COALESCE(source_operation.dec_statut,'') <> 'paye'
+                  THEN 1 ELSE 0 END AS operation_annulable,
                TRIM(CONCAT(u.nom, CASE WHEN COALESCE(u.prenom,'') != '' THEN CONCAT(' ', u.prenom) ELSE '' END)) AS initiateur_nom,
                TRIM(CONCAT(t.nom, CASE WHEN COALESCE(t.prenom,'') != '' THEN CONCAT(' ', t.prenom) ELSE '' END)) AS transmis_par_nom
         FROM parapheur p
@@ -217,7 +220,10 @@ router.get('/', async (req, res) => {
       `, []);
     } else if (requireAnyRole(req.user, 'dg', 'manager')) {
       rows = await db.query(`
-        SELECT p.*, CASE WHEN source_operation.statut='annule' THEN 1 ELSE 0 END AS operation_annulee,
+        SELECT p.*, CASE WHEN source_operation.statut='annule' THEN 1 ELSE 0 END AS operation_annulee, CASE WHEN source_operation.type_op='decaissement'
+                       AND source_operation.statut NOT IN ('annule','valide')
+                       AND COALESCE(source_operation.dec_statut,'') <> 'paye'
+                  THEN 1 ELSE 0 END AS operation_annulable,
                TRIM(CONCAT(u.nom, CASE WHEN COALESCE(u.prenom,'') != '' THEN CONCAT(' ', u.prenom) ELSE '' END)) AS initiateur_nom,
                TRIM(CONCAT(t.nom, CASE WHEN COALESCE(t.prenom,'') != '' THEN CONCAT(' ', t.prenom) ELSE '' END)) AS transmis_par_nom
         FROM parapheur p
@@ -232,7 +238,10 @@ router.get('/', async (req, res) => {
       `, []);
     } else if (requireAnyRole(req.user, 'assistante_direction')) {
       rows = await db.query(`
-        SELECT p.*, CASE WHEN source_operation.statut='annule' THEN 1 ELSE 0 END AS operation_annulee,
+        SELECT p.*, CASE WHEN source_operation.statut='annule' THEN 1 ELSE 0 END AS operation_annulee, CASE WHEN source_operation.type_op='decaissement'
+                       AND source_operation.statut NOT IN ('annule','valide')
+                       AND COALESCE(source_operation.dec_statut,'') <> 'paye'
+                  THEN 1 ELSE 0 END AS operation_annulable,
                TRIM(CONCAT(u.nom, CASE WHEN COALESCE(u.prenom,'') != '' THEN CONCAT(' ', u.prenom) ELSE '' END)) AS initiateur_nom
         FROM parapheur p
       LEFT JOIN operations source_operation ON p.ref_source_table='operations' AND source_operation.id=p.ref_source_id
@@ -262,7 +271,10 @@ router.get('/historique', async (req, res) => {
       return res.status(403).json({ ok: false, error: 'Accès refusé' });
     }
     const rows = await db.query(`
-      SELECT p.*, CASE WHEN source_operation.statut='annule' THEN 1 ELSE 0 END AS operation_annulee,
+      SELECT p.*, CASE WHEN source_operation.statut='annule' THEN 1 ELSE 0 END AS operation_annulee, CASE WHEN source_operation.type_op='decaissement'
+                       AND source_operation.statut NOT IN ('annule','valide')
+                       AND COALESCE(source_operation.dec_statut,'') <> 'paye'
+                  THEN 1 ELSE 0 END AS operation_annulable,
              TRIM(CONCAT(u.nom, CASE WHEN COALESCE(u.prenom,'') != '' THEN CONCAT(' ', u.prenom) ELSE '' END)) AS initiateur_nom,
              TRIM(CONCAT(t.nom, CASE WHEN COALESCE(t.prenom,'') != '' THEN CONCAT(' ', t.prenom) ELSE '' END)) AS transmis_par_nom
       FROM parapheur p
@@ -320,7 +332,10 @@ router.get('/alertes/echeances', async (req, res) => {
       return res.status(403).json({ ok: false, error: 'Accès refusé' });
     }
     const rows = await db.query(`
-      SELECT p.*, CASE WHEN source_operation.statut='annule' THEN 1 ELSE 0 END AS operation_annulee,
+      SELECT p.*, CASE WHEN source_operation.statut='annule' THEN 1 ELSE 0 END AS operation_annulee, CASE WHEN source_operation.type_op='decaissement'
+                       AND source_operation.statut NOT IN ('annule','valide')
+                       AND COALESCE(source_operation.dec_statut,'') <> 'paye'
+                  THEN 1 ELSE 0 END AS operation_annulable,
              TRIM(CONCAT(u.nom, CASE WHEN COALESCE(u.prenom,'') != '' THEN CONCAT(' ', u.prenom) ELSE '' END)) AS initiateur_nom,
              DATEDIFF(p.echeance_legale, CURDATE()) AS jours_restants
       FROM parapheur p
@@ -338,8 +353,7 @@ router.get('/alertes/echeances', async (req, res) => {
 router.get('/:id', async (req, res) => {
   try {
     const p = await db.queryOne(`
-      SELECT p.*, CASE WHEN source_operation.statut='annule' THEN 1 ELSE 0 END AS operation_annulee,
-             CASE WHEN source_operation.type_op='decaissement'
+      SELECT p.*, CASE WHEN source_operation.statut='annule' THEN 1 ELSE 0 END AS operation_annulee, CASE WHEN source_operation.type_op='decaissement'
                        AND source_operation.statut NOT IN ('annule','valide')
                        AND COALESCE(source_operation.dec_statut,'') <> 'paye'
                   THEN 1 ELSE 0 END AS operation_annulable,
