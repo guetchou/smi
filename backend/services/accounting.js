@@ -310,16 +310,6 @@ async function createAccountingReversalInContext({ entryId, userId, reversalDate
       409
     );
   }
-  if (original.source_module === SOURCE_MODULE_BY_OPERATION_TYPE.decaissement) {
-    const exported = await dbc.queryOne(
-      "SELECT id FROM audit_logs WHERE table_name = 'accounting_entries' AND record_id = ? AND action = 'cash_disbursement_exported' LIMIT 1",
-      [original.id]
-    );
-    if (exported) {
-      throw new AccountingWorkflowError('ACCOUNTING_EXPORTED_REVERSAL_UNAVAILABLE',
-        'La contre-écriture de cette pièce doit être traitée dans le grand livre comptable.', 409);
-    }
-  }
   if (input.reversalDate < String(original.entry_date).slice(0, 10)) {
     throw new AccountingWorkflowError(
       'ACCOUNTING_REVERSAL_DATE_BEFORE_ORIGINAL',
@@ -524,9 +514,8 @@ async function attemptAutomaticAccountingForOperation({ operationId, userId }, d
   }
 }
 
-async function exportCashDisbursement(entry, dbc) {
+async function exportCashAccountingEntry(entry, reference, dbc) {
   const { lines } = await loadAccountingEntry(entry.id, dbc);
-  const reference = `SMI-DEC-${entry.source_record_id}`;
   const date = entry.entry_date instanceof Date
     ? entry.entry_date.toISOString().slice(0, 10)
     : String(entry.entry_date).slice(0, 10);
@@ -535,7 +524,7 @@ async function exportCashDisbursement(entry, dbc) {
       journal: entry.journal_code,
       date,
       reference,
-      source_id: Number(entry.source_record_id),
+      source_id: Number(entry.id),
       lignes: lines.map(line => ({
         compte: String(line.account_code),
         libelle: line.label || entry.label,
@@ -606,11 +595,27 @@ async function validateAccountingEntryInContext({ entryId, userId }, dbc) {
     );
   }
 
-  const externalPiece = exportEnabled && entry.source_module === SOURCE_MODULE_BY_OPERATION_TYPE.decaissement
-    ? await exportCashDisbursement(entry, dbc)
+  const reversal = entry.source_module === REVERSAL_SOURCE_MODULE;
+  const original = reversal ? operationContext?.sourceEntry : null;
+  const originalExported = original?.source_module === SOURCE_MODULE_BY_OPERATION_TYPE.decaissement
+    ? await dbc.queryOne(
+      "SELECT id FROM audit_logs WHERE table_name = 'accounting_entries' AND record_id = ? AND action = 'cash_disbursement_exported' LIMIT 1",
+      [original.id]
+    )
     : null;
-  if (externalPiece) {
-    await auditAccounting('accounting_entries', entry.id, 'cash_disbursement_exported', externalPiece, userId, dbc);
+  if (originalExported && !exportEnabled) {
+    throw new AccountingWorkflowError('ACCOUNTING_EXPORT_DISABLED',
+      'La contre-écriture reste en brouillon tant que la passerelle comptable est désactivée.', 409);
+  }
+  const reference = originalExported
+    ? `SMI-EXT-${entry.id}`
+    : (exportEnabled && entry.source_module === SOURCE_MODULE_BY_OPERATION_TYPE.decaissement
+      ? `SMI-DEC-${entry.source_record_id}-${entry.id}` : null);
+  if (reference) {
+    const externalPiece = await exportCashAccountingEntry(entry, reference, dbc);
+    await auditAccounting('accounting_entries', entry.id,
+      reversal ? 'cash_disbursement_reversal_exported' : 'cash_disbursement_exported',
+      externalPiece, userId, dbc);
   }
 
   const updated = await dbc.execute(`
