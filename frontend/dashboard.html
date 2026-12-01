@@ -12046,6 +12046,7 @@ async function decAnnuler(id) {
   if (!motif.trim()) { showToast('Motif requis', 'error'); return; }
   const res = await api(`/operations/${id}/annuler`, { method: 'PUT', body: JSON.stringify({ motif }) });
   if (res?.ok) { showToast('Décaissement annulé', 'success'); loadPendingDec(); }
+  return Boolean(res?.ok);
 }
 
 async function decRejeter(id) {
@@ -27198,7 +27199,12 @@ async function openParapheurDetail(id) {
   if (!r?.data) return;
   const p = r.data;
   const typeLib = PARAPHEUR_TYPES[p.type] || p.type;
-  const statLib = PARAPHEUR_STATUTS[p.statut] || p.statut;
+  const status = p.operation_annulee ? 'annule' : p.statut;
+  const statLib = p.operation_annulee ? 'Décaissement annulé' : (PARAPHEUR_STATUTS[status] || status);
+  const operationId = Number(p.ref_source_id);
+  const canCancel = p.type === 'decaissement' && p.ref_source_table === 'operations'
+    && Number(p.operation_annulable) === 1 && hasRole('admin', 'dg', 'finance')
+    && Number.isSafeInteger(operationId) && operationId > 0;
   const actionsHtml = (p.actions || []).map(a => `
     <div class="flex items-start gap-2 text-xs py-2 border-b border-slate-100 last:border-0">
       <span class="w-28 text-slate-400 flex-shrink-0">${(a.created_at||'').substring(0,16)}</span>
@@ -27213,7 +27219,7 @@ async function openParapheurDetail(id) {
   document.getElementById('pdd-content').innerHTML = `
     <h3 class="font-bold text-slate-900 text-lg mb-1">${p.titre}</h3>
     <div class="flex flex-wrap gap-2 mb-4">
-      <span class="text-xs px-2 py-1 rounded-full ${PARAPHEUR_STATUT_CSS[p.statut]||''}">${statLib}</span>
+      <span class="text-xs px-2 py-1 rounded-full ${PARAPHEUR_STATUT_CSS[status]||''}">${statLib}</span>
       <span class="text-xs px-2 py-1 rounded-full ${PARAPHEUR_PRIORITE_CSS[p.priorite]||''}">${p.priorite}</span>
       <span class="text-xs px-2 py-1 bg-slate-100 text-slate-600 rounded-full">${typeLib}</span>
     </div>
@@ -27225,10 +27231,17 @@ async function openParapheurDetail(id) {
       ${p.note_assistante ? `<div class="col-span-2"><span class="text-slate-400">Note assistante</span><br><em>${p.note_assistante}</em>${p.transmis_par_role==='interim'?' <span class="text-xs bg-amber-100 text-amber-700 px-1 rounded">intérim</span>':''}</div>` : ''}
     </div>
     ${parapheurCashApprovalBlock(p)}
+    ${canCancel ? `<div class="mt-3"><button type="button" class="btn btn-secondary btn-xs"
+      onclick="cancelParapheurCashOperation(${operationId}, ${Number(p.id)})">Annuler le décaissement</button></div>` : ''}
     <h4 class="font-semibold text-slate-700 text-sm mb-2 mt-3">Historique des actions</h4>
     <div class="bg-slate-50 rounded-xl p-3">${actionsHtml}</div>`;
   drawer.classList.remove('hidden');
   drawer.classList.add('flex');
+}
+
+async function cancelParapheurCashOperation(operationId, requestId) {
+  if (!await decAnnuler(operationId)) return;
+  await Promise.all([refreshParapheurFile(), openParapheurDetail(requestId)]);
 }
 
 async function loadParapheurAlertesEcheances() {

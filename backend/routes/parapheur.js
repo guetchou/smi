@@ -339,6 +339,10 @@ router.get('/:id', async (req, res) => {
   try {
     const p = await db.queryOne(`
       SELECT p.*, CASE WHEN source_operation.statut='annule' THEN 1 ELSE 0 END AS operation_annulee,
+             CASE WHEN source_operation.type_op='decaissement'
+                       AND source_operation.statut NOT IN ('annule','valide')
+                       AND COALESCE(source_operation.dec_statut,'') <> 'paye'
+                  THEN 1 ELSE 0 END AS operation_annulable,
              TRIM(CONCAT(u.nom, CASE WHEN COALESCE(u.prenom,'') != '' THEN CONCAT(' ', u.prenom) ELSE '' END)) AS initiateur_nom,
              TRIM(CONCAT(t.nom, CASE WHEN COALESCE(t.prenom,'') != '' THEN CONCAT(' ', t.prenom) ELSE '' END)) AS transmis_par_nom
       FROM parapheur p
