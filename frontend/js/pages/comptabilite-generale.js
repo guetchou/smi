@@ -67,6 +67,7 @@
 
   function onglets(actif) {
     const items = [['cockpit', 'Cockpit comptable'], ['a-traiter', 'Écritures à traiter'], ['journal', 'Journal comptable'], ['balance', 'Balance']];
+    if (etat.decaissements) items.splice(2, 0, ['decaissements', 'Décaissements à valider']);
     return `<div class="cg-onglets" role="tablist">${items.map(([k, l]) =>
       `<button type="button" role="tab" class="cg-onglet" aria-selected="${k === actif}" data-cg-onglet="${k}">${esc(l)}</button>`).join('')}</div>`;
   }
@@ -173,6 +174,29 @@
     }
     return `${onglets('a-traiter')}<div class="cg-a-traiter">
       <div class="cg-bloc cg-liste"><h2 class="cg-titre">Écritures à traiter</h2>${items || '<p class="cg-vide cg-discret">Aucune période enregistrée</p>'}</div>${detail}</div>`;
+  }
+
+  function rendreDecaissements(data) {
+    const entries = new Map();
+    for (const line of data?.rows || []) {
+      if (!entries.has(line.entry_id)) entries.set(line.entry_id, { ...line, debit: 0, credit: 0, comptes: new Set() });
+      const entry = entries.get(line.entry_id);
+      entry.debit += Number(line.debit || 0);
+      entry.credit += Number(line.credit || 0);
+      entry.comptes.add(line.account_code);
+    }
+    const rows = [...entries.values()].map(entry => `<tr>
+      <td>${esc(dateFr(entry.entry_date))}</td><td class="cg-code">${esc(entry.entry_no)}</td>
+      <td>${esc(entry.entry_label)}</td><td class="cg-code">${esc(entry.journal_code)} · ${esc([...entry.comptes].join(' / '))}</td>
+      <td class="cg-d">${nombre(entry.debit)}</td><td class="cg-d">${nombre(entry.credit)}</td>
+      <td><button type="button" class="btn btn-primary btn-sm" data-cg-valider-dec="${esc(entry.entry_id)}"
+        aria-label="Valider le décaissement ${esc(entry.entry_no)}">Valider</button></td></tr>`).join('');
+    return `${onglets('decaissements')}<section class="cg-bloc"><h2 class="cg-titre">Décaissements à valider</h2>
+      <div class="cg-defile"><table class="cg-table">
+      <thead><tr><th>Date</th><th>Référence</th><th>Libellé</th><th>Journal et comptes</th>
+        <th class="cg-d">Débit</th><th class="cg-d">Crédit</th><th>Action</th></tr></thead>
+      <tbody>${rows || vide(7, data ? 'Aucun décaissement à valider' : 'Impossible de charger les décaissements')}</tbody>
+      </table></div></section>`;
   }
 
   function csvBalance(b) {
@@ -287,7 +311,7 @@
   function brancher(r) {
     r.querySelectorAll('[data-cg-onglet]').forEach(b => b.addEventListener('click', () => {
       const cible = b.dataset.cgOnglet;
-      if (cible === 'cockpit' || cible === 'a-traiter') {
+      if (['cockpit', 'a-traiter', 'decaissements'].includes(cible)) {
         etat.ongletCockpit = cible;
         if (typeof _activePage !== 'undefined' && _activePage === 'comptabilite-dashboard') return ouvrir('comptabilite-dashboard');
         return showPage('comptabilite-dashboard');
@@ -320,6 +344,22 @@
         ecrire.disabled = false;
       }
     });
+    r.querySelectorAll('[data-cg-valider-dec]').forEach(button => button.addEventListener('click', () => {
+      const id = Number(button.dataset.cgValiderDec);
+      if (!Number.isSafeInteger(id) || id <= 0) return;
+      openGenericModal({
+        title: 'Valider le décaissement',
+        body: '<p>Confirmez l’écriture de cette pièce dans le grand livre.</p>',
+        confirmLabel: 'Valider et écrire',
+        onConfirm: async () => {
+          const result = await api(`/accounting/entries/${id}/validate`, { method: 'POST', body: '{}' }).catch(() => null);
+          if (result?.entry?.status !== 'posted') return false;
+          showToast('Écriture comptabilisée', 'success');
+          await ouvrir('comptabilite-dashboard');
+          return true;
+        },
+      });
+    }));
     const x = r.querySelector('[data-cg-export]');
     if (x) x.addEventListener('click', () => {
       const lien = document.createElement('a');
@@ -336,13 +376,18 @@
     // simplement la page actuelle, sans message d'erreur.
     const e = await appel('/etat', { silentStatuses: [401, 403, 404, 502, 503, 504] }).catch(() => null);
     if (!e || !e.configure) { restaurer(page); return false; }
+    etat.decaissements = e.decaissements === true;
+    if (!etat.decaissements && etat.ongletCockpit === 'decaissements') etat.ongletCockpit = 'cockpit';
     installerStyles();
     const r = racine(page);
     if (!r) return false;
     const annee = new Date().getFullYear();
     if (!etat.journal.du) etat.journal = { du: `${annee}-01-01`, au: aujourdhui(), journal: '', compte: '' };
     const q = `?du=${encodeURIComponent(etat.journal.du)}&au=${encodeURIComponent(etat.journal.au)}`;
-    if (page === 'comptabilite-dashboard' && etat.ongletCockpit === 'a-traiter') {
+    if (page === 'comptabilite-dashboard' && etat.ongletCockpit === 'decaissements') {
+      const data = await api('/accounting/entries?source_module=cash_disbursement&status=draft', { noCache: true }).catch(() => null);
+      r.innerHTML = rendreDecaissements(data);
+    } else if (page === 'comptabilite-dashboard' && etat.ongletCockpit === 'a-traiter') {
       const liste = await appel('/pieces-paie');
       if (!liste) return true;
       const pieces = liste.pieces || [];
