@@ -7591,7 +7591,7 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
     <style>
 #parapheur-detail-drawer { position:fixed; inset:0; z-index:50; display:flex; justify-content:flex-end; padding:12px; background:#111e3340; }
 #parapheur-detail-drawer.hidden { display:none; }
-.pdd-panel { display:flex; flex-direction:column; width:min(100%, 460px); min-width:0; overflow:hidden; border:1px solid #d7e0ec; border-radius:18px; background:#fff; color:#14243a; box-shadow:-12px 0 40px #14243a20; }
+.pdd-panel { box-sizing:border-box; display:flex; flex-direction:column; width:min(100%, 460px); min-width:0; overflow:hidden; border:1px solid #d7e0ec; border-radius:18px; background:#fff; color:#14243a; box-shadow:-12px 0 40px #14243a20; }
 .pdd-header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 20px; border-bottom:1px solid #e2e8f0; font-weight:650; }
 #pdd-content { padding:20px; overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere; }
 .pdd-facts { padding:14px; border:1px solid #e2e8f0; border-radius:10px; background:#f7f9fc; }
@@ -7604,7 +7604,7 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
 @media(max-width:600px) { #parapheur-detail-drawer { padding:0; } .pdd-panel { width:100%;border-radius:0;border:0; } }
 </style>
     <div id="parapheur-detail-drawer" class="hidden" onclick="if(event.target===this)closeParapheurDetail()"
-         onkeydown="if(event.key==='Escape')closeParapheurDetail()">
+         onkeydown="handleParapheurDetailKeys(event)">
       <section class="pdd-panel" role="dialog" aria-modal="true" aria-labelledby="pdd-label">
         <header class="pdd-header">
           <h3 id="pdd-label">Détail de la demande</h3>
@@ -27230,6 +27230,22 @@ let parapheurDetailTrigger;
 function closeParapheurDetail() {
   document.getElementById('parapheur-detail-drawer').classList.add('hidden');
   if (parapheurDetailTrigger?.isConnected) parapheurDetailTrigger.focus();
+}
+
+function handleParapheurDetailKeys(event) {
+  if (event.key === 'Escape') {
+    event.stopPropagation();
+    closeParapheurDetail();
+    return;
+  }
+  if (event.key !== 'Tab') return;
+  const buttons = [...event.currentTarget.querySelectorAll('button:not([disabled])')];
+  const first = buttons[0];
+  const last = buttons.at(-1);
+  if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+  }
 }
 
 async function openParapheurDetail(id) {
