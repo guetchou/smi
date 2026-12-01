@@ -1,6 +1,7 @@
 'use strict';
 
 const db = require('../db');
+const dolibarr = require('./dolibarr');
 const { verrouDeCloture } = require('./cloture-garde');
 
 const VALID_OPERATION_TYPES = ['encaissement', 'decaissement', 'virement'];
@@ -309,6 +310,16 @@ async function createAccountingReversalInContext({ entryId, userId, reversalDate
       409
     );
   }
+  if (original.source_module === SOURCE_MODULE_BY_OPERATION_TYPE.decaissement) {
+    const exported = await dbc.queryOne(
+      "SELECT id FROM audit_logs WHERE table_name = 'accounting_entries' AND record_id = ? AND action = 'cash_disbursement_exported' LIMIT 1",
+      [original.id]
+    );
+    if (exported) {
+      throw new AccountingWorkflowError('ACCOUNTING_EXPORTED_REVERSAL_UNAVAILABLE',
+        'La contre-écriture de cette pièce doit être traitée dans le grand livre comptable.', 409);
+    }
+  }
   if (input.reversalDate < String(original.entry_date).slice(0, 10)) {
     throw new AccountingWorkflowError(
       'ACCOUNTING_REVERSAL_DATE_BEFORE_ORIGINAL',
@@ -513,8 +524,50 @@ async function attemptAutomaticAccountingForOperation({ operationId, userId }, d
   }
 }
 
+async function exportCashDisbursement(entry, dbc) {
+  const { lines } = await loadAccountingEntry(entry.id, dbc);
+  const reference = `SMI-DEC-${entry.source_record_id}`;
+  const date = entry.entry_date instanceof Date
+    ? entry.entry_date.toISOString().slice(0, 10)
+    : String(entry.entry_date).slice(0, 10);
+  try {
+    const result = await dolibarr.ecrirePiece({
+      journal: entry.journal_code,
+      date,
+      reference,
+      source_id: Number(entry.source_record_id),
+      lignes: lines.map(line => ({
+        compte: String(line.account_code),
+        libelle: line.label || entry.label,
+        debit: Number(line.debit),
+        credit: Number(line.credit),
+      })),
+    });
+    const pieceNum = Number(result?.piece_num);
+    if (!['ecrite', 'deja_ecrite'].includes(result?.statut)
+      || !Number.isSafeInteger(pieceNum) || pieceNum <= 0
+      || Number(result.lignes) !== lines.length) {
+      throw new AccountingWorkflowError('ACCOUNTING_EXPORT_UNCONFIRMED',
+        'Écriture comptable externe non confirmée. Réessayez avec la même pièce.', 502);
+    }
+    return { reference, piece_num: pieceNum };
+  } catch (error) {
+    if (!(error instanceof dolibarr.DolibarrError)) throw error;
+    throw new AccountingWorkflowError('ACCOUNTING_EXPORT_FAILED',
+      error.statusHttp === 422
+        ? `Écriture comptable refusée : ${error.message}`
+        : 'Service comptable indisponible. Réessayez avec la même pièce.',
+      error.statusHttp === 422 ? 422 : 502, { cause: error.code });
+  }
+}
+
 async function validateAccountingEntryInContext({ entryId, userId }, dbc) {
-  const entry = await dbc.queryOne('SELECT * FROM accounting_entries WHERE id = ?', [entryId]);
+  const exportEnabled = process.env.DOLIBARR_CASH_OUT_SYNC_ENABLED === '1';
+  // Serialize attempts before the external write. The stable reference makes
+  // a retry recoverable even if the external commit outlives a local rollback.
+  const entry = await dbc.queryOne(exportEnabled
+    ? 'SELECT * FROM accounting_entries WHERE id = ? FOR UPDATE'
+    : 'SELECT * FROM accounting_entries WHERE id = ?', [entryId]);
   if (!entry) {
     throw new AccountingWorkflowError('ACCOUNTING_ENTRY_NOT_FOUND', 'Écriture comptable introuvable', 404);
   }
@@ -551,6 +604,13 @@ async function validateAccountingEntryInContext({ entryId, userId }, dbc) {
       422,
       { debit, credit, line_count: Number(totals?.line_count || 0) }
     );
+  }
+
+  const externalPiece = exportEnabled && entry.source_module === SOURCE_MODULE_BY_OPERATION_TYPE.decaissement
+    ? await exportCashDisbursement(entry, dbc)
+    : null;
+  if (externalPiece) {
+    await auditAccounting('accounting_entries', entry.id, 'cash_disbursement_exported', externalPiece, userId, dbc);
   }
 
   const updated = await dbc.execute(`

@@ -77,7 +77,11 @@ router.use(exigerRole);
 router.get('/etat', async (_req, res) => {
   if (!dolibarr.configure()) return res.json({ configure: false });
   try {
-    res.json({ configure: true, passage: await dolibarr.etatGrandLivre() });
+    res.json({
+      configure: true,
+      decaissements: process.env.DOLIBARR_CASH_OUT_SYNC_ENABLED === '1',
+      passage: await dolibarr.etatGrandLivre(),
+    });
   } catch (e) { repondreErreur(res, e); }
 });
 
