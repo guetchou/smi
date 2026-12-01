@@ -65,8 +65,8 @@ class Smi extends DolibarrApi
 			throw new RestException(422, 'Reference invalide');
 		}
 
-		// Keep the duplicate check and the insertion serialized on this entity and reference.
-		$lock = hash('sha256', 'smi-piece:'.(int) $conf->entity.':'.$reference);
+		// Dolibarr allocates piece numbers per entity, so unrelated SMI references must also serialize.
+		$lock = hash('sha256', 'smi-piece:'.(int) $conf->entity);
 		$reslock = $this->db->query("SELECT GET_LOCK('".$lock."', 5) AS acquired");
 		$locked = $reslock ? $this->db->fetch_object($reslock) : null;
 		if (!$locked || (int) $locked->acquired !== 1) {
