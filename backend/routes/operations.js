@@ -1708,7 +1708,7 @@ router.put('/:id/valider', async (req, res) => {
         "SELECT id, statut, type, initiateur_id, ref_source_table, ref_source_id, montant FROM parapheur WHERE ref_source_table='operations' AND ref_source_id=? ORDER BY id DESC LIMIT 1 FOR UPDATE",
         [op.id],
       );
-      const derogation = Number(current.created_by) === Number(req.user.id)
+      const derogation = Number(current.created_by) === 2 && Number(current.submitted_by) === Number(req.user.id)
         && Number(current.montant) === Number(dossier?.montant) && derogationDossier(req.user, dossier);
       if (!derogation && [current.created_by, current.submitted_by].some(id => Number(id) === Number(req.user.id))) {
         return { refus: { statut: 403, code: 'AUTO_APPROBATION_INTERDITE', error: 'Le créateur ou le soumetteur ne peut pas approuver sa demande' } };

@@ -333,7 +333,7 @@ async function mesurerDerogation() {
   db.prepare("UPDATE users SET role='admin', roles=? WHERE id=3").run(JSON.stringify(['admin']));
   for (const [operation, dossier, montant] of [[13,25,514075],[14,26,416000],[15,27,416000]]) {
     db.prepare(`INSERT INTO operations (id,date,libelle,montant,type_op,position_id,statut,dec_statut,created_by,submitted_by)
-      VALUES (?,?,'Dérogation du banc',?,'decaissement',?,'en_attente','soumis',3,3)`)
+      VALUES (?,?,'Dérogation du banc',?,'decaissement',?,'en_attente','soumis',2,3)`)
       .run(operation, ids.date, montant, ids.position);
     db.prepare(`INSERT INTO parapheur (id,type,titre,statut,priorite,initiateur_id,montant,ref_source_table,ref_source_id)
       VALUES (?,'decaissement','Dérogation du banc','en_attente_assistante','normal',3,?,'operations',?)`)
