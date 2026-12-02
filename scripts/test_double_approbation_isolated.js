@@ -189,6 +189,14 @@ async function approuver(compte, operationId) {
   return { statut: response.status, corps };
 }
 
+async function lire(compte, chemin) {
+  const response = await fetch(`${baseURL}/api/${chemin}`, {
+    headers: { Authorization: `Bearer ${jetons[compte]}` },
+  });
+  if (!response.ok) throw new Error(`${chemin}: HTTP ${response.status}`);
+  return response.json();
+}
+
 const echecs = [];
 function verifier(condition, message) {
   if (!condition) echecs.push(message);
@@ -204,6 +212,13 @@ async function mesurer() {
     `sous le seuil finance, une approbation doit suffire — reçu ${petite.statut} / ${petite.corps?.dec_statut}`,
   );
 
+  const fileFinance = await lire('FINANCEA', 'parapheur');
+  const fileCaisse = await lire('FINANCEA', 'operations/decaissements/pending?scope=approval');
+  verifier(fileFinance.data.some(p => Number(p.ref_source_id) === ids.opMoyenne),
+    'Finance doit voir le dossier transmis dans le Parapheur');
+  verifier(fileCaisse.some(o => Number(o.id) === ids.opMoyenne),
+    'Finance doit voir le même dossier dans sa file caisse');
+
   /* Bande intermédiaire : la première approbation ne conclut pas. */
   const premiere = await approuver('FINANCEA', ids.opMoyenne);
   console.log(`[mesure] moyenne, 1re approbation (finance) → ${premiere.statut} · ${premiere.corps?.dec_statut} · ${premiere.corps?.approbations} approbation(s)`);
@@ -211,6 +226,13 @@ async function mesurer() {
     premiere.statut === 200 && premiere.corps?.dec_statut !== 'valide',
     `dans la bande intermédiaire, une seule approbation ne doit pas valider — reçu ${premiere.corps?.dec_statut}`,
   );
+
+  const resteFinance = await lire('FINANCEA', 'operations/decaissements/pending?scope=approval');
+  const resteDG = await lire('DG', 'operations/decaissements/pending?scope=approval');
+  verifier(!resteFinance.some(o => Number(o.id) === ids.opMoyenne),
+    'Le premier signataire ne doit plus voir cette action');
+  verifier(resteDG.some(o => Number(o.id) === ids.opMoyenne),
+    'Le DG doit encore voir la seconde décision à prendre');
 
   /* Le même approbateur ne peut pas se donner le second avis. */
   const repetee = await approuver('FINANCEA', ids.opMoyenne);
@@ -240,8 +262,9 @@ async function mesurer() {
   /* La trace : c'est l'objet du chantier, et le statut seul ne la prouve pas. */
   const db = ouvrirBase();
   const dossier = db.prepare(
-    "SELECT id FROM parapheur WHERE ref_source_table='operations' AND ref_source_id = ?",
+    "SELECT id, statut FROM parapheur WHERE ref_source_table='operations' AND ref_source_id = ?",
   ).get(ids.opMoyenne);
+  verifier(dossier?.statut === 'approuve', 'Le dossier doit refléter la décision finale');
   const actions = dossier
     ? db.prepare(
       "SELECT acteur_id, acteur_role FROM parapheur_actions WHERE parapheur_id = ? AND action_type = 'approuve' ORDER BY id",
