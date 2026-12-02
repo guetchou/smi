@@ -27577,6 +27577,12 @@ async function budgetDetailParapheur(p) {
         ${esc(m.libelle)} · ${fmt(m.montant)} · ${esc(String(m.created_at).slice(0, 10))}
         ${m.dolibarr_reference ? ' · Dolibarr ' + esc(m.dolibarr_reference) + ' · pièce ' + esc(String(m.dolibarr_piece)) : ''}
       </li>`).join('')}</ul>
+      ${(realise.rapprochements || []).map(l => `<section class="py-2 border-b border-slate-100">
+        <strong>${esc(l.libelle)}</strong><br>
+        Prévu ${fmt(l.montantPrevu)} · Règlements du mois liés ${fmt(l.realise)}
+        <ul>${l.mouvements.map(m => `<li>${fmt(m.montant)} · ${esc(String(m.created_at).slice(0, 10))}
+          ${m.dolibarr_reference ? ' · Dolibarr ' + esc(m.dolibarr_reference) : ''}</li>`).join('')}</ul>
+      </section>`).join('')}
     </details>` : ''}
     ${d.statut === 'soumis' && hasRole('admin', 'dg') ? `<div class="flex flex-wrap gap-2">
       <button type="button" class="btn btn-primary" onclick="budgetDecisionParapheur(${args}, 'approuve', ${Number(p.id)})">Approuver la prévision</button>

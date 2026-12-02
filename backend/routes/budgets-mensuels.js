@@ -188,7 +188,49 @@ router.get('/:periode/realise', route(async req => {
     }
     return { ...m, dolibarr_reference: piece?.reference || null, dolibarr_piece: piece?.piece_num || null };
   });
-  return { encaissements: totaux.encaissement, decaissements: totaux.decaissement, mouvements };
+  const dossier = await db.queryOne('SELECT * FROM budget_mensuel WHERE periode=?', [periode]);
+  const previsions = lire(dossier)?.calcul.lignes || [];
+  const regroupement = new Map();
+  if (mouvements.length && previsions.some(l => l.reference)) {
+    const liens = await db.query(`
+      SELECT CONCAT('facture-clients-', facture_id) AS reference, operation_id
+        FROM factures_clients_paiements WHERE operation_id IS NOT NULL
+      UNION
+      SELECT CONCAT('facture-achats-', id), operation_id
+        FROM factures_fournisseurs WHERE operation_id IS NOT NULL
+      UNION
+      SELECT CONCAT('facture-achats-', record_id), JSON_EXTRACT(details, '$.operation_id')
+        FROM audit_logs WHERE table_name='factures_fournisseurs' AND action='PAIEMENT'
+          AND JSON_VALID(details)=1
+      UNION
+      SELECT CONCAT('cnss-declaration-', declaration_id), operation_id
+        FROM cnss_paiements WHERE operation_id IS NOT NULL
+      UNION
+      SELECT CONCAT('dgi-declaration-', declaration_id), operation_id
+        FROM dgi_paiements WHERE operation_id IS NOT NULL
+      UNION
+      SELECT ?, operation_id FROM bulletins_salaire
+        WHERE annee=? AND mois=? AND statut='paye' AND annule_at IS NULL AND operation_id IS NOT NULL
+    `, ['paie-net-' + periode, annee, mois]);
+    const mouvementsParOperation = new Map();
+    for (const mouvement of mouvements) {
+      const id = Number(mouvement.id);
+      if (!mouvementsParOperation.has(id)) mouvementsParOperation.set(id, []);
+      mouvementsParOperation.get(id).push(mouvement);
+    }
+    for (const lien of liens) {
+      const id = Number(lien.operation_id);
+      if (!mouvementsParOperation.has(id)) continue;
+      if (!regroupement.has(lien.reference)) regroupement.set(lien.reference, new Map());
+      regroupement.get(lien.reference).set(id, mouvementsParOperation.get(id));
+    }
+  }
+  const rapprochements = previsions.filter(l => l.reference).map(l => {
+    const lies = [...(regroupement.get(l.reference)?.values() || [])].flat().filter(m => m.type_op === l.sens);
+    return { reference: l.reference, libelle: l.libelle, sens: l.sens, montantPrevu: l.montantPrevu,
+      realise: lies.reduce((s, m) => s + Number(m.montant), 0), mouvements: lies };
+  });
+  return { encaissements: totaux.encaissement, decaissements: totaux.decaissement, mouvements, rapprochements };
 }));
 
 router.put('/:periode', route(req => db.transaction(async tx => {

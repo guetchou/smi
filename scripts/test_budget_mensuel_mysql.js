@@ -53,6 +53,14 @@ async function main() {
         (3,3,10000,'2026-11-24','debit'),(4,3,10000,'2026-11-24','credit'),(5,4,19000,'2026-11-25','debit');
       INSERT INTO accounting_entries VALUES (1,'cash_disbursement',1,'posted');
       INSERT INTO audit_logs VALUES (1,'accounting_entries',1,'cash_disbursement_exported',JSON_OBJECT('reference','SMI-DEC-1-1','piece_num',15));
+      ALTER TABLE factures_fournisseurs ADD operation_id INT;
+      UPDATE factures_fournisseurs SET operation_id=1 WHERE id=1;
+      ALTER TABLE bulletins_salaire ADD operation_id INT;
+      CREATE TABLE factures_clients_paiements (facture_id INT, operation_id INT);
+      CREATE TABLE cnss_paiements (declaration_id INT, operation_id INT);
+      CREATE TABLE dgi_paiements (declaration_id INT, operation_id INT);
+      INSERT INTO factures_clients_paiements VALUES (1,2);
+      INSERT INTO audit_logs VALUES (2,'factures_fournisseurs',1,'PAIEMENT',JSON_OBJECT('operation_id',1));
     `);
     const schema = fs.readFileSync(require.resolve('../backend/migrations/012_workflow.sql'), 'utf8');
     await c.query(schema.slice(schema.indexOf('CREATE TABLE parapheur'), schema.indexOf('CREATE TABLE parapheur_interim')));
@@ -103,6 +111,14 @@ async function main() {
       const [code, initial] = await call(1, 'PUT', '', { lignes, soldeOuverture: 300000 });
       assert.equal(code, 200, JSON.stringify(initial));
       assert.equal(initial.data.calcul.soldeProjete, 179800);
+      const importees = [...lignes, ...factures.data.lignes];
+      const [majStatus, maj] = await call(1, 'PUT', '', { lignes: importees, revision: initial.data.revision });
+      assert.equal(majStatus, 200);
+      const liens = (await call(2, 'GET', '/realise'))[1].data.rapprochements;
+      assert.deepEqual(liens.map(l => [l.reference,l.realise,l.mouvements.length]),
+        [['facture-achats-1',153500,1],['facture-clients-1',150000,1]]);
+      initial.data.revision = maj.data.revision;
+
       assert.equal((await call(3, 'GET'))[0], 403);
       assert.equal((await call(3, 'GET', '/sources/paie'))[0], 403);
       const [submitted, submission] = await call(1, 'POST', '/soumettre', { revision: initial.data.revision });
