@@ -21236,8 +21236,13 @@ function _notifItemHtml(n) {
 }
 
 // Navigation vers l'objet source
-function notifNavSrc(table, id) {
+async function notifNavSrc(table, id) {
   closeNotifPanel();
+  if (table === 'parapheur' && Number.isSafeInteger(Number(id)) && Number(id) > 0) {
+    await showPage('parapheur');
+    await openParapheurDetail(Number(id));
+    return;
+  }
   const map = { operations:'operations', demandes_achat:'achats', employes:'agents', bulletins_salaire:'salaires', employes_conges:'absences' };
   const page = map[table];
   if (page) showPage(page);
@@ -27331,6 +27336,14 @@ function handleParapheurDetailKeys(event) {
   }
 }
 
+async function demanderComplementDecaissement(id) {
+  const message = await showPrompt('Informations à compléter', 'Indiquez la date réelle du règlement et joignez le justificatif.',
+    'Demander un complément', 'Notifier');
+  if (!message?.trim()) return;
+  const result = await api(`/parapheur/${id}/complement`, { method: 'POST', body: JSON.stringify({ message: message.trim() }) });
+  if (result?.ok) showToast(result.deja_envoyee ? 'Demande déjà envoyée' : 'Demande envoyée à l’auteur de la saisie', 'success');
+}
+
 function parapheurCashDetail(p) {
   const d = p.decaissement;
   if (!d) return '';
@@ -27345,6 +27358,10 @@ function parapheurCashDetail(p) {
   return `<section class="pdd-facts mb-4 text-sm">
     <h4 class="font-semibold mb-2">Suivi du décaissement</h4>
     ${row('Caisse source', d.caisse || 'Non renseignée')}
+    <details class="my-2">
+      <summary>Quels justificatifs joindre ?</summary>
+      <p>Indiquez la date réelle du règlement, le fournisseur et la référence du justificatif. Pour un acompte, précisez s’il règle une facture existante ou s’il s’agit d’une avance.</p>
+    </details>
     <ol class="my-3">
       ${events.map(([label, date, actor]) => `<li class="py-2 border-b border-slate-100">
         <strong>${esc(label)}</strong><br>
@@ -27401,6 +27418,8 @@ async function openParapheurDetail(id) {
       ${p.note_assistante ? `<div class="col-span-2"><span class="text-slate-400">Note assistante</span><br><em>${p.note_assistante}</em>${p.transmis_par_role==='interim'?' <span class="text-xs bg-amber-100 text-amber-700 px-1 rounded">intérim</span>':''}</div>` : ''}
     </div>
     ${parapheurCashDetail(p)}
+    ${p.decaissement && ['dg', 'admin'].includes(currentUser?.role)
+      ? `<button type="button" class="btn-primary" onclick="demanderComplementDecaissement(${Number(p.id)})">Demander un complément</button>` : ''}
     ${parapheurCashApprovalBlock(p)}
     ${p.decaissement?.dec_statut === 'valide' && !p.operation_annulee && canPayDec()
       ? `<button type="button" class="btn-success" onclick="decAction(${Number(p.decaissement.id)}, 'payer', ${Number(p.id)})">Enregistrer le règlement</button>` : ''}
