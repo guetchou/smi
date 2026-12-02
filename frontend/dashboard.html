@@ -5131,6 +5131,7 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
 
     <!-- === PAGE JOURNAL DE TRESORERIE === -->
     <div id="page-budget" class="fade-in hidden">
+
       <div class="flex flex-wrap items-center gap-3 mb-4">
         <div class="flex-1"></div>
         <label for="bud-annee" class="text-sm text-slate-500">Année</label>
@@ -7421,6 +7422,13 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
 
     <!-- === PAGE PARAPHEUR NUMÉRIQUE === -->
     <div id="page-parapheur" class="fade-in hidden">
+      <section id="budget-mensuel" class="card rounded-2xl p-4 mb-4 hidden">
+        <div class="flex items-center justify-between flex-wrap gap-3">
+          <h2 class="text-lg font-semibold">Prévision mensuelle</h2>
+          <label>Mois <input id="budget-mensuel-periode" type="month" class="input-field" onchange="chargerBudgetMensuel()"></label>
+        </div>
+        <div id="budget-mensuel-fiche" class="mt-3" aria-live="polite"></div>
+      </section>
 
       <!-- Bannière intérim -->
       <div id="parapheur-interim-banner" class="hidden"></div>
@@ -10568,6 +10576,7 @@ function showPage(name, options = {}) {
     });
   }
   if (name === 'budget') loadBudget();
+  if (name === 'parapheur' && hasRole('admin', 'dg', 'assistante_direction', 'finance')) chargerBudgetMensuel();
   if (name === 'journal') { loadJournal(); setTimeout(() => { if (!_fpInstances['jnl-debut']) initFlatpickr('jnl-debut', document.getElementById('jnl-debut')?.value); if (!_fpInstances['jnl-fin']) initFlatpickr('jnl-fin', document.getElementById('jnl-fin')?.value); }, 80); }
   if (name === 'salaires') initSalaires();
   if (name === 'agents') loadAgents();
@@ -16347,6 +16356,149 @@ const budgetNombre = n => new Intl.NumberFormat('fr-FR', { maximumFractionDigits
 function choisirTypeBudget(type) {
   _budgetType = type;
   loadBudget();
+}
+
+function budgetMensuelLigne(l = {}) {
+  const row = document.createElement('fieldset');
+  row.className = 'pdd-facts grid grid-cols-2 gap-3 mb-3';
+  const value = (attribute, fallback = '') => esc(String(l[attribute] ?? fallback));
+  row.innerHTML = `
+    <label>Libellé<input name="libelle" class="input-field w-full" value="${value('libelle')}" maxlength="255"></label>
+    <label>Sens<select name="sens" class="input-field w-full">
+      <option value="decaissement">Décaissement</option><option value="encaissement">Encaissement</option>
+    </select></label>
+    <label>Échéance<input name="echeance" type="date" class="input-field w-full" value="${value('echeance')}"></label>
+    <label>Source<select name="source" class="input-field w-full">
+      <option value="manuel">Saisie manuelle</option><option value="paie">Paie</option>
+      <option value="achats">Achats</option><option value="dettes">Dettes</option>
+      <option value="clients">Clients</option><option value="tresorerie">Trésorerie</option>
+    </select></label>
+    <label>Référence source<input name="reference" class="input-field w-full" value="${value('reference')}" maxlength="128"></label>
+    <label>Quantité<input name="quantite" type="number" min="1" step="1" class="input-field w-full" value="${value('quantite', 1)}"></label>
+    <label>Prix unitaire XAF<input name="prixUnitaire" type="number" min="0" step="1" class="input-field w-full" value="${value('prixUnitaire')}"></label>
+    <label>Déjà réglé XAF<input name="dejaRegle" type="number" min="0" step="1" class="input-field w-full" value="${value('dejaRegle', 0)}"></label>
+    <button type="button" class="btn btn-secondary" onclick="this.closest('fieldset').remove()">Retirer cette ligne</button>`;
+  row.querySelector('[name=sens]').value = l.sens || 'decaissement';
+  row.querySelector('[name=source]').value = l.source || 'manuel';
+  return row;
+}
+
+async function chargerBudgetMensuel() {
+  document.getElementById('budget-mensuel').classList.remove('hidden');
+  const input = document.getElementById('budget-mensuel-periode');
+  const fiche = document.getElementById('budget-mensuel-fiche');
+  if (!input.value) {
+    const now = new Date();
+    input.value = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+  }
+  const periode = input.value;
+  const result = await api(`/budgets/mensuels/${periode}`, { noCache: true });
+  if (input.value !== periode) return;
+  if (!result?.ok) { fiche.textContent = 'Fiche indisponible.'; return; }
+  const d = result.data;
+  const editable = d ? Number(d.preparateur_id) === Number(currentUser?.id)
+    && ['brouillon', 'en_correction'].includes(d.statut) : hasRole('assistante_direction', 'finance');
+  const etats = { brouillon: 'Brouillon', en_correction: 'À corriger', soumis: 'Soumis à la direction', approuve: 'Approuvé' };
+  const calcul = d?.calcul;
+  fiche.innerHTML = `
+    <p class="font-semibold mb-3">${d ? esc(etats[d.statut]) : 'Aucune fiche pour ce mois'}</p>
+    ${calcul ? `<dl class="grid grid-cols-2 gap-3 mb-4">
+      <div><dt>Entrées prévues</dt><dd>${fmt(calcul.encaissements)}</dd></div>
+      <div><dt>Sorties prévues</dt><dd>${fmt(calcul.decaissements)}</dd></div>
+      <div><dt>Solde projeté</dt><dd>${calcul.soldeProjete == null ? 'Solde d’ouverture manquant' : fmt(calcul.soldeProjete)}</dd></div>
+    </dl>` : ''}
+    ${editable ? `<form id="budget-mensuel-form" data-revision="${d?.revision ?? ''}" onsubmit="event.preventDefault(); enregistrerBudgetMensuel(false)">
+      <label>Solde d’ouverture XAF<input name="soldeOuverture" type="number" step="1" class="input-field" value="${d?.donnees.soldeOuverture ?? ''}"></label>
+      <div class="mt-3" id="budget-mensuel-lignes"></div>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="btn btn-secondary" onclick="document.getElementById('budget-mensuel-lignes').append(budgetMensuelLigne())">Ajouter une ligne</button>
+        <button type="button" class="btn btn-secondary" onclick="reprendrePaieBudgetMensuel()">Reprendre le net de la paie</button>
+        <button type="button" class="btn btn-secondary" onclick="reprendreDeclarationsBudgetMensuel()">Reprendre les déclarations</button>
+        <button type="button" class="btn btn-secondary" onclick="reprendreFacturesBudgetMensuel()">Reprendre les factures</button>
+        <button type="submit" class="btn btn-secondary">Enregistrer le brouillon</button>
+        <button type="button" class="btn btn-primary" onclick="enregistrerBudgetMensuel(true)">Transmettre au DG</button>
+      </div>
+    </form>` : ''}
+    ${d?.parapheur_id ? `<button class="btn btn-secondary mt-3" type="button" onclick="showPage('parapheur'); openParapheurDetail(${Number(d.parapheur_id)})">Ouvrir le Parapheur</button>` : ''}`;
+  const liste = document.getElementById('budget-mensuel-lignes');
+  if (liste) for (const line of d?.donnees.lignes || []) liste.append(budgetMensuelLigne(line));
+}
+
+async function reprendrePaieBudgetMensuel() {
+  const periode = document.getElementById('budget-mensuel-periode').value;
+  const liste = document.getElementById('budget-mensuel-lignes');
+  const r = await api(`/budgets/mensuels/${periode}/sources/paie`, { noCache: true });
+  if (!r?.ok || !liste?.isConnected || document.getElementById('budget-mensuel-periode').value !== periode) return;
+  if (!r.data.ligne) { showToast('Aucun salaire net validé restant à verser pour ce mois.', 'info'); return; }
+  const ligne = r.data.ligne;
+  const existante = [...liste.querySelectorAll('fieldset')].find(row =>
+    row.querySelector('[name=source]').value === 'paie' &&
+    row.querySelector('[name=reference]').value === ligne.reference);
+  if (existante) {
+    ligne.echeance = existante.querySelector('[name=echeance]').value;
+    existante.replaceWith(budgetMensuelLigne(ligne));
+  } else liste.append(budgetMensuelLigne(ligne));
+  showToast('Paie reprise. Vérifiez le montant et renseignez l’échéance.', 'success');
+}
+
+async function reprendreDeclarationsBudgetMensuel() {
+  const periode = document.getElementById('budget-mensuel-periode').value;
+  const liste = document.getElementById('budget-mensuel-lignes');
+  const r = await api(`/budgets/mensuels/${periode}/sources/declarations`, { noCache: true });
+  if (!r?.ok || !liste?.isConnected || document.getElementById('budget-mensuel-periode').value !== periode) return;
+  const imports = new Map(r.data.lignes.map(ligne => [ligne.reference, ligne]));
+  for (const row of liste.querySelectorAll('fieldset')) {
+    const reference = row.querySelector('[name=reference]').value;
+    if (row.querySelector('[name=source]').value !== 'paie' || !/^(cnss|dgi)-declaration-\d+$/.test(reference)) continue;
+    const actuelle = imports.get(reference);
+    if (actuelle) row.replaceWith(budgetMensuelLigne(actuelle));
+    else row.remove();
+    imports.delete(reference);
+  }
+  for (const ligne of imports.values()) liste.append(budgetMensuelLigne(ligne));
+  showToast(r.data.lignes.length ? 'Déclarations du mois actualisées' : 'Aucune déclaration avec un reste dû pour ce mois.', 'info');
+}
+
+async function reprendreFacturesBudgetMensuel() {
+  const input = document.getElementById('budget-mensuel-periode');
+  const periode = input.value;
+  const liste = document.getElementById('budget-mensuel-lignes');
+  const r = await api(`/budgets/mensuels/${periode}/sources/factures`, { noCache: true });
+  if (!r?.ok || !liste?.isConnected || input.value !== periode) return;
+  const imports = new Map(r.data.lignes.map(ligne => [ligne.reference, ligne]));
+  for (const row of liste.querySelectorAll('fieldset')) {
+    const reference = row.querySelector('[name=reference]').value;
+    const source = row.querySelector('[name=source]').value;
+    if (!['achats', 'clients'].includes(source) || !reference.startsWith('facture-' + source + '-')) continue;
+    const ligne = imports.get(reference);
+    if (ligne) row.replaceWith(budgetMensuelLigne(ligne));
+    else row.remove();
+    imports.delete(reference);
+  }
+  for (const ligne of imports.values()) liste.append(budgetMensuelLigne(ligne));
+  showToast(r.data.lignes.length ? 'Factures du mois actualisées' : 'Aucune facture avec un reste dû pour ce mois.', 'info');
+}
+
+async function enregistrerBudgetMensuel(transmettre) {
+  const form = document.getElementById('budget-mensuel-form');
+  const periode = document.getElementById('budget-mensuel-periode').value;
+  if (!form || !form.reportValidity()) return;
+  const lignes = [...form.querySelectorAll('fieldset')].map(row =>
+    Object.fromEntries([...row.querySelectorAll('[name]')].map(f => [f.name, f.value])));
+  const solde = form.elements.soldeOuverture.value;
+  await withLock('budget-mensuel-' + periode, async () => {
+    const r = await api(`/budgets/mensuels/${periode}`, { method: 'PUT', body: JSON.stringify({
+      lignes, soldeOuverture: solde === '' ? null : Number(solde), revision: form.dataset.revision || null,
+    }) });
+    if (!r?.ok) return;
+    if (transmettre) {
+      const res = await api(`/budgets/mensuels/${periode}/soumettre`, {
+        method: 'POST', body: JSON.stringify({ revision: r.data.revision }),
+      });
+      if (res?.ok) showToast('Prévision transmise au DG', 'success');
+    } else showToast('Brouillon enregistré', 'success');
+    if (document.getElementById('budget-mensuel-periode').value === periode) await chargerBudgetMensuel();
+  });
 }
 
 async function loadBudget() {
@@ -26191,6 +26343,7 @@ async function genererTreizieme() {
 // ════════════════════════════════════════════════════════════════
 
 const PARAPHEUR_TYPES = {
+  prevision_mensuelle: 'Prévision mensuelle',
   decaissement:'Décaissement',paiement_cnss:'Paiement CNSS',paiement_dgi:'Paiement DGI',
   demande_achat:'Demande d\'achat',facture_fournisseur:'Facture fournisseur',
   conge:'Demande de congé',avance_salaire:'Avance / quart salaire',
@@ -27384,11 +27537,66 @@ function parapheurCashDetail(p) {
   </section>`;
 }
 
+async function budgetDecisionParapheur(periode, revision, decision, id) {
+  const motif = decision === 'en_correction'
+    ? await showPrompt('Indiquez la ligne et la correction attendue.', '', 'Demander une correction', 'Renvoyer')
+    : '';
+  if (decision === 'en_correction' && !motif?.trim()) return;
+  if (decision === 'approuve' && !await showConfirm('Fixer cette version comme référence du mois ?', 'Approuver la prévision', 'Approuver', 'btn-primary')) return;
+  const result = await api(`/budgets/mensuels/${periode}/decision`, {
+    method: 'POST', body: JSON.stringify({ decision, revision, motif }),
+  });
+  if (result?.ok) await Promise.all([openParapheurDetail(id), refreshParapheurFile(), updateParapheurNavBadge()]);
+}
+
+async function budgetDetailParapheur(p) {
+  if (p.type !== 'prevision_mensuelle') return '';
+  const periode = String(p.titre).match(/20\d\d-(?:0[1-9]|1[0-2])$/)?.[0];
+  if (!periode) return '';
+  const d = (await api(`/budgets/mensuels/${periode}`, { noCache: true }))?.data;
+  if (!d || Number(d.parapheur_id) !== Number(p.id)) return '<p>Prévision indisponible.</p>';
+  const { encaissements, decaissements, soldeProjete, lignes } = d.calcul;
+  const realise = hasRole('admin', 'dg')
+    ? (await api(`/budgets/mensuels/${periode}/realise`, { noCache: true }))?.data : null;
+  const args = `'${periode}', ${Number(d.revision)}`;
+  return `<section class="pdd-facts mb-4">
+    <h4 class="font-semibold mb-2">Prévision de trésorerie</h4>
+    <dl class="grid grid-cols-2 gap-3">
+      <div><dt>Encaissements</dt><dd>${fmt(encaissements)}</dd></div>
+      <div><dt>Décaissements</dt><dd>${fmt(decaissements)}</dd></div>
+      <div><dt>Solde projeté</dt><dd>${soldeProjete == null ? 'Solde d’ouverture manquant' : fmt(soldeProjete)}</dd></div>
+    </dl>
+    <ol class="my-3">${lignes.map(l => `<li class="py-2 border-b border-slate-100">
+      <strong>${esc(l.libelle)}</strong><br>${esc(l.echeance)} · ${esc(l.sens)} · ${fmt(l.montantPrevu)}
+    </li>`).join('')}</ol>
+    ${realise ? `<details class="my-3">
+      <summary>Trésorerie réalisée et pièces Dolibarr du mois</summary>
+      <p>Entrées ${fmt(realise.encaissements)} · Sorties ${fmt(realise.decaissements)}</p>
+      <p>Écart des sorties (réalisé − prévu) ${fmt(realise.decaissements - decaissements)}</p>
+      <ul>${realise.mouvements.map(m => `<li class="py-2">
+        ${esc(m.libelle)} · ${fmt(m.montant)} · ${esc(String(m.created_at).slice(0, 10))}
+        ${m.dolibarr_reference ? ' · Dolibarr ' + esc(m.dolibarr_reference) + ' · pièce ' + esc(String(m.dolibarr_piece)) : ''}
+      </li>`).join('')}</ul>
+      ${(realise.rapprochements || []).map(l => `<section class="py-2 border-b border-slate-100">
+        <strong>${esc(l.libelle)}</strong><br>
+        Prévu ${fmt(l.montantPrevu)} · Règlements du mois liés ${fmt(l.realise)}
+        <ul>${l.mouvements.map(m => `<li>${fmt(m.montant)} · ${esc(String(m.created_at).slice(0, 10))}
+          ${m.dolibarr_reference ? ' · Dolibarr ' + esc(m.dolibarr_reference) : ''}</li>`).join('')}</ul>
+      </section>`).join('')}
+    </details>` : ''}
+    ${d.statut === 'soumis' && hasRole('admin', 'dg') ? `<div class="flex flex-wrap gap-2">
+      <button type="button" class="btn btn-primary" onclick="budgetDecisionParapheur(${args}, 'approuve', ${Number(p.id)})">Approuver la prévision</button>
+      <button type="button" class="btn btn-secondary" onclick="budgetDecisionParapheur(${args}, 'en_correction', ${Number(p.id)})">Demander une correction</button>
+    </div>` : ''}
+  </section>`;
+}
+
 async function openParapheurDetail(id) {
   const trigger = document.activeElement;
   const r = await api(`/parapheur/${id}`);
   if (!r?.data) return;
   const p = r.data;
+  const budgetHtml = await budgetDetailParapheur(p);
   const typeLib = PARAPHEUR_TYPES[p.type] || p.type;
   const status = p.operation_annulee ? 'annule' : p.statut;
   const statLib = p.operation_annulee ? 'Décaissement annulé' : (PARAPHEUR_STATUTS[status] || status);
@@ -27417,6 +27625,7 @@ async function openParapheurDetail(id) {
       ${p.echeance_legale ? `<div><span class="text-slate-400">Échéance légale</span><br><strong>${p.echeance_legale}</strong></div>` : ''}
       ${p.note_assistante ? `<div class="col-span-2"><span class="text-slate-400">Note assistante</span><br><em>${p.note_assistante}</em>${p.transmis_par_role==='interim'?' <span class="text-xs bg-amber-100 text-amber-700 px-1 rounded">intérim</span>':''}</div>` : ''}
     </div>
+    ${budgetHtml}
     ${parapheurCashDetail(p)}
     ${p.decaissement && ['dg', 'admin'].includes(currentUser?.role)
       ? `<button type="button" class="btn-primary" onclick="demanderComplementDecaissement(${Number(p.id)})">Demander un complément</button>` : ''}

@@ -185,6 +185,16 @@ async function listParapheurUsers(req, res) {
     res.json({ ok: true, data: users });
   } catch (_) { res.status(500).json({ ok: false, error: 'Impossible de charger les personnes' }); }
 }
+// Les décisions budgétaires doivent modifier la fiche et le Parapheur ensemble.
+router.use('/:id', async (req, res, next) => {
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) || !/^\d+$/.test(req.params.id)) return next();
+  try {
+    const budget = await db.queryOne("SELECT id FROM parapheur WHERE id=? AND type='prevision_mensuelle'", [req.params.id]);
+    if (budget) return res.status(409).json({ error: 'Utilisez la décision de la fiche budgétaire.' });
+    return next();
+  } catch (e) { return httpError(res, e); }
+});
+
 router.get('/utilisateurs', listParapheurUsers);
 
 router.get('/', async (req, res) => {

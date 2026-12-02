@@ -340,6 +340,7 @@ app.use('/api/operations', protectedRoute(requireModule('cash')), cashReceiptWor
 app.use('/api/operations', protectedRoute(requireModule('cash')), operationsParapheurRequiredRouter);
 app.use('/api/operations', protectedRoute(requireModule('cash')), operationsRouter);
 app.use('/api/accounting', protectedRoute(requireModule('cash')), accountingRouter);
+app.use('/api/budgets/mensuels', protectedRoute(), require('./routes/budgets-mensuels'));
 app.use('/api/budgets', protectedRoute(requireModule('cash')), require('./routes/budgets'));
 // Comptabilite generale tenue dans Dolibarr, montree par Tala SMI (ADR 0002).
 app.use('/api/comptabilite/pieces-paie', protectedRoute(requireModule('cash')), require('./routes/pieces-paie'));

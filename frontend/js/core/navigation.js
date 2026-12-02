@@ -298,6 +298,7 @@
       const roles = PAGE_ROLES[page];
       if (roles) return roles.some(role => hasExactRole(role));
       if (hasExactRole('admin')) return true;
+      if (page === 'parapheur' && ['dg', 'manager', 'assistante_direction'].some(role => hasExactRole(role))) return true;
       const modules = PAGE_MODULES[page] || [];
       return modules.some(canAccessModule);
     }
