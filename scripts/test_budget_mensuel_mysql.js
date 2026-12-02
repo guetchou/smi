@@ -34,6 +34,14 @@ async function main() {
       INSERT INTO cnss_declarations VALUES (1,'2026-11-15','deposee',60000,10000),(2,'2026-11-16','payee',35000,35000),
         (3,'2026-12-01','deposee',42000,0);
       INSERT INTO dgi_declarations VALUES (1,'2026-11-20','en_attente',26000,6000),(2,'2026-11-25','rejetee',15000,0);
+      CREATE TABLE factures_fournisseurs (id INT PRIMARY KEY, numero_facture_fournisseur VARCHAR(30),
+        date_echeance DATE, statut VARCHAR(30), montant_ttc INT, montant_paye INT, reste_a_payer INT);
+      CREATE TABLE factures_clients (id INT PRIMARY KEY, numero VARCHAR(30), type VARCHAR(30), date_echeance DATE,
+        statut VARCHAR(30), montant_ttc INT, montant_paye INT, reste_a_payer INT);
+      INSERT INTO factures_fournisseurs VALUES (1,'FF-1','2026-11-20','partiellement_payee',400000,246500,153500),
+        (2,'FF-2','2026-11-21','payee',10000,10000,0);
+      INSERT INTO factures_clients VALUES (1,'FC-1','definitive','2026-11-22','emise',200000,50000,150000),
+        (2,'FC-2','proforma','2026-11-23','emise',9000,0,9000);
     `);
     const schema = fs.readFileSync(require.resolve('../backend/migrations/012_workflow.sql'), 'utf8');
     await c.query(schema.slice(schema.indexOf('CREATE TABLE parapheur'), schema.indexOf('CREATE TABLE parapheur_interim')));
@@ -68,6 +76,10 @@ async function main() {
       assert.equal(declStatus, 200);
       assert.deepEqual(decl.data.lignes.map(l => [l.reference, l.echeance, l.prixUnitaire - l.dejaRegle]),
         [['cnss-declaration-1', '2026-11-15', 50000], ['dgi-declaration-1', '2026-11-20', 20000]]);
+      const [facturesStatus, factures] = await call(1, 'GET', '/sources/factures');
+      assert.equal(facturesStatus, 200);
+      assert.deepEqual(factures.data.lignes.map(l => [l.reference, l.sens, l.prixUnitaire - l.dejaRegle]),
+        [['facture-achats-1', 'decaissement', 153500], ['facture-clients-1', 'encaissement', 150000]]);
       const lignes = [{ libelle: 'Internet', sens: 'decaissement', echeance: '2026-11-20',
         prixUnitaire: 60100, quantite: 2 }];
       const [code, initial] = await call(1, 'PUT', '', { lignes, soldeOuverture: 300000 });

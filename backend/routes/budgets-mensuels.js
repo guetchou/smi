@@ -122,6 +122,41 @@ router.get('/:periode/sources/declarations', route(async req => {
   return { lignes };
 }));
 
+router.get('/:periode/sources/factures', route(async req => {
+  const periode = periodeValide(req.params.periode);
+  autoriserLecture(await db.queryOne('SELECT preparateur_id FROM budget_mensuel WHERE periode=?', [periode]), req.user);
+  const debut = periode + '-01';
+  const [annee, mois] = periode.split('-').map(Number);
+  const fin = new Date(Date.UTC(annee, mois, 1)).toISOString().slice(0, 10);
+  const factures = await db.query(`
+    SELECT id, 'achats' AS source, 'decaissement' AS sens,
+           numero_facture_fournisseur AS numero, date_echeance, montant_ttc, montant_paye, reste_a_payer
+    FROM factures_fournisseurs
+    WHERE date_echeance>=? AND date_echeance<? AND statut IN ('validee','partiellement_payee')
+      AND reste_a_payer>0
+    UNION ALL
+    SELECT id, 'clients' AS source, 'encaissement' AS sens,
+           numero, date_echeance, montant_ttc, montant_paye, reste_a_payer
+    FROM factures_clients
+    WHERE date_echeance>=? AND date_echeance<? AND statut IN ('emise','envoyee','partiellement_payee','en_retard')
+      AND type NOT IN ('proforma','avoir') AND reste_a_payer>0
+    ORDER BY date_echeance, source, id
+  `, [debut, fin, debut, fin]);
+  const lignes = factures.map(f => {
+    const prixUnitaire = Number(f.montant_ttc);
+    const dejaRegle = Number(f.montant_paye);
+    const reste = Number(f.reste_a_payer);
+    if (![prixUnitaire, dejaRegle, reste].every(Number.isSafeInteger) ||
+        dejaRegle < 0 || prixUnitaire - dejaRegle !== reste) {
+      throw error(422, 'Vérifiez le reste dû de la facture ' + f.numero + '.');
+    }
+    return { source: f.source, reference: 'facture-' + f.source + '-' + f.id,
+      sens: f.sens, libelle: ((f.source === 'achats' ? 'Facture fournisseur ' : 'Facture client ') + f.numero).slice(0, 255),
+      echeance: String(f.date_echeance).slice(0, 10), quantite: 1, prixUnitaire, dejaRegle };
+  });
+  return { lignes };
+}));
+
 router.put('/:periode', route(req => db.transaction(async tx => {
   const periode = periodeValide(req.params.periode);
   const { lignes, soldeOuverture = null, revision } = req.body || {};
