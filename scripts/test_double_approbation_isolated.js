@@ -350,11 +350,17 @@ async function mesurerDerogation() {
   verifier(directe.statut === 200 && directe.corps?.dec_statut === 'valide', 'Le dossier 25 doit être validé par l’autorité du DG');
   const premiere = await approuver('DEROGATION', 14);
   verifier(premiere.statut === 200 && premiere.corps?.dec_statut === 'soumis', 'Le dossier 26 doit conserver la seconde signature');
-  const seconde = await approuver('FINANCEB', 14);
-  verifier(seconde.statut === 200 && seconde.corps?.dec_statut === 'valide', 'Finance doit pouvoir conclure le dossier 26');
+  const cloture = await approuver('DEROGATION', 14);
+  verifier(cloture.statut === 200 && cloture.corps?.dec_statut === 'valide', 'Le DG doit pouvoir clôturer le dossier après levée explicite');
+  const repetition = await approuver('DEROGATION', 14);
+  verifier(repetition.statut >= 400, 'Une clôture déjà enregistrée ne doit pas être rejouée');
   const dbAudit = ouvrirBase();
   const traces = dbAudit.prepare("SELECT record_id FROM audit_logs WHERE action='dec_approbation_derogatoire' AND user_id=3 ORDER BY record_id").all();
+  const signature = dbAudit.prepare("SELECT acteur_id FROM parapheur_actions WHERE parapheur_id=26 AND action_type='approuve'").all();
+  const levees = dbAudit.prepare("SELECT id FROM audit_logs WHERE action='dec_seconde_signature_levee' AND user_id=3 AND record_id=14").all();
   dbAudit.close();
+  verifier(signature.length === 1 && Number(signature[0].acteur_id) === 3, 'La clôture ne doit pas créer une deuxième signature');
+  verifier(levees.length === 1, 'La levée doit être journalisée une seule fois');
   verifier(traces.map(x => Number(x.record_id)).join(',') === '13,14', 'Les deux dérogations doivent être journalisées');
   console.log('[recette] Dérogations des dossiers 25 et 26 vérifiées');
 }

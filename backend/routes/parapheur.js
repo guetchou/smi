@@ -8,7 +8,7 @@ const { hasRole } = require('./auth');
 const { STATUTS_DECISION, critereApprobation } = require('../services/decaissement-file');
 
 const FINAL_STATUSES = ['approuve', 'rejete'];
-const { derogationDossier } = require('../services/cash-out-exception');
+const { derogationDossier, derogationCloture } = require('../services/cash-out-exception');
 const DG_ACTION_STATUSES = STATUTS_DECISION;
 const VALID_TYPES = [
   'decaissement', 'paiement_cnss', 'paiement_dgi', 'demande_achat',
@@ -254,7 +254,10 @@ router.get('/', async (req, res) => {
       `, finance ? [userId, ...approbation.params] : [userId]);
     }
 
-    for (const p of rows) if (derogationDossier(req.user, p)) p.operation_derogation = true;
+    for (const p of rows) {
+      if (derogationDossier(req.user, p)) p.operation_derogation = true;
+      if (derogationCloture(req.user, p)) p.operation_cloture_derogatoire = true;
+    }
     res.json({ ok: true, data: rows });
   } catch (e) { httpError(res, e); }
 });
@@ -379,7 +382,7 @@ router.get('/:id', async (req, res) => {
       ORDER BY a.created_at ASC
     `, [p.id]);
 
-    res.json({ ok: true, data: { ...p, actions, operation_derogation: derogationDossier(req.user, p) } });
+    res.json({ ok: true, data: { ...p, actions, operation_derogation: derogationDossier(req.user, p), operation_cloture_derogatoire: derogationCloture(req.user, p) } });
   } catch (e) { httpError(res, e); }
 });
 

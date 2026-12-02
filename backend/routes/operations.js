@@ -20,7 +20,7 @@ const {
   capaciteDe, approbationsDe, enregistrerApprobation, evaluer,
   niveauPourMontant, aDejaApprouve,
 } = require('../services/approbations');
-const { derogationDossier, MOTIF: MOTIF_DEROGATION } = require('../services/cash-out-exception');
+const { derogationDossier, derogationCloture, MOTIF: MOTIF_DEROGATION, MOTIF_CLOTURE } = require('../services/cash-out-exception');
 const { STATUTS_DECISION, critereApprobation, criteresFileActionnable, criteresFileComplete } = require('../services/decaissement-file');
 const { creerEntreeParapheur } = require('../services/parapheur');
 const { attemptAutomaticAccountingForOperation } = require('../services/accounting');
@@ -1708,9 +1708,11 @@ router.put('/:id/valider', async (req, res) => {
         "SELECT id, statut, type, initiateur_id, ref_source_table, ref_source_id, montant FROM parapheur WHERE ref_source_table='operations' AND ref_source_id=? ORDER BY id DESC LIMIT 1 FOR UPDATE",
         [op.id],
       );
-      const derogation = Number(current.created_by) === 2 && Number(current.submitted_by) === Number(req.user.id)
-        && Number(current.montant) === Number(dossier?.montant) && derogationDossier(req.user, dossier);
-      if (!derogation && [current.created_by, current.submitted_by].some(id => Number(id) === Number(req.user.id))) {
+      const memeSource = Number(current.created_by) === 2 && Number(current.submitted_by) === Number(req.user.id)
+        && Number(current.montant) === Number(dossier?.montant);
+      const derogation = memeSource && derogationDossier(req.user, dossier);
+      const clotureDerogatoire = memeSource && derogationCloture(req.user, dossier);
+      if (!derogation && !clotureDerogatoire && [current.created_by, current.submitted_by].some(id => Number(id) === Number(req.user.id))) {
         return { refus: { statut: 403, code: 'AUTO_APPROBATION_INTERDITE', error: 'Le créateur ou le soumetteur ne peut pas approuver sa demande' } };
       }
       if (!dossier || (!derogation && !STATUTS_DECISION.includes(dossier.statut))) {
@@ -1718,6 +1720,25 @@ router.put('/:id/valider', async (req, res) => {
       }
 
       const portees = await approbationsDe(op.id, tx);
+
+      if (clotureDerogatoire) {
+        const signatureDG = portees.length === 1 && Number(portees[0].acteur_id) === Number(req.user.id)
+          && portees[0].acteur_role === 'dg';
+        if (!signatureDG || niveau !== 'finance_et_dg') {
+          return { refus: { statut: 409, code: 'CLOTURE_DEROGATOIRE_INELIGIBLE',
+            error: 'La clôture dérogatoire exige la signature DG déjà enregistrée et une seconde signature encore attendue' } };
+        }
+        await tx.execute(`
+          INSERT INTO audit_logs (table_name, record_id, action, details, user_id)
+          VALUES ('operations', ?, 'dec_seconde_signature_levee', ?, ?)
+        `, [op.id, JSON.stringify({ dossier_id: dossier.id, motif: MOTIF_CLOTURE, niveau }), req.user.id]);
+        await tx.execute(
+          "UPDATE operations SET dec_statut='valide', validated_by=?, validated_at=NOW(), updated_at=NOW() WHERE id=?",
+          [req.user.id, op.id],
+        );
+        await tx.execute("UPDATE parapheur SET statut='approuve', updated_at=NOW() WHERE id=?", [dossier.id]);
+        return { capacite: 'dg', etat: { acteurs: 1 }, validee: true, clotureDerogatoire: true };
+      }
 
       if (aDejaApprouve(portees, req.user)) {
         return { refus: { statut: 409, code: 'APPROBATION_DEJA_PORTEE',
@@ -1767,7 +1788,7 @@ router.put('/:id/valider', async (req, res) => {
   /* Les audits restent hors de la transaction : auditDec écrit par la connexion
      globale, et l'appeler à l'intérieur mêlerait deux connexions sur la même
      ligne. */
-  await auditDec(op.id, 'dec_approbation_portee',
+  if (!issue.clotureDerogatoire) await auditDec(op.id, 'dec_approbation_portee',
     { capacite: issue.capacite, acteurs: issue.etat.acteurs, niveau }, req.user.id);
 
   if (!issue.validee) {
