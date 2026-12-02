@@ -31,7 +31,7 @@
   const xaf = v => entier(v) + ' XAF';
   const signe = v => (v > 0 ? '+' : v < 0 ? '−' : '') + entier(Math.abs(v));
   const dec = (v, d) => num(v).toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d }).replace(/ | /g, ' ');
-  const dateFr = s => { const t = new Date(String(s).slice(0, 10) + 'T00:00:00'); return Number.isNaN(t.getTime()) ? '' : t.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }); };
+  const dateFr = s => { const t = new Date(String(s).slice(0, 10) + 'T00:00:00'); if (Number.isNaN(t.getTime())) return ''; const j = t.getDate(); return (j === 1 ? '1er' : String(j)) + ' ' + t.toLocaleDateString('fr-FR', { month: 'long' }); };
 
   /** Échelle : millions, milliers ou unités selon la plus grande valeur. */
   function unite(maxAbs) {
@@ -57,7 +57,7 @@
     requestAnimationFrame(() => requestAnimationFrame(() => {
       el.classList.add('tp-in');
       el.querySelectorAll('.tp-arc').forEach(a => a.setAttribute('stroke-dasharray', `${a.dataset.len} ${a.dataset.circ}`));
-      el.querySelectorAll('[data-compte]').forEach(c => compter(c, num(c.dataset.compte), c.dataset.format === 'dec' ? v => dec(v, 2) : entier));
+      el.querySelectorAll('[data-compte]').forEach(c => compter(c, num(c.dataset.compte), c.dataset.format === 'dec' ? v => dec(v, Number(c.dataset.dec ?? 2)) : entier));
     }));
   }
   function armer(el) {
@@ -89,7 +89,7 @@
   function grilleY(s, m, W, y, max, pas, u) {
     const d = decimales(pas);
     for (let v = 0; v <= max + 1e-9; v += pas) {
-      s.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}" stroke="${v ? C.grille : '#c9c9c9'}"/>`);
+      s.push(`<line class="${v ? 'tp-gl' : 'tp-gl0'}" x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}" stroke="${v ? C.grille : '#c9c9c9'}"/>`);
       s.push(`<text x="${m.l - 8}" y="${y(v) + 4}" class="tp-axe" text-anchor="end">${dec(v, d)}</text>`);
     }
     s.push(`<text x="${Math.max(m.l - 34, 2)}" y="${m.t - 14}" class="tp-axe">${u.libelle}</text>`);
@@ -105,7 +105,7 @@
     if (!serie.some(s => s.encaissements || s.decaissements)) { hote.innerHTML = vide('Aucun flux validé sur la période.'); return null; }
     const maxBrut = Math.max(...serie.flatMap(s => [s.encaissements, s.decaissements, avecPrev ? num(s.previsionnel) : 0]));
     const u = unite(maxBrut), v = x => num(x) / u.diviseur;
-    const W = hote.clientWidth || 640, H = 280, m = { t: 36, r: avecPrev ? 96 : 16, b: 28, l: 44 };
+    const W = hote.clientWidth || 640, H = 280, m = { t: 36, r: avecPrev ? (W < 480 ? 74 : 118) : 16, b: 28, l: 44 };
     const iw = W - m.l - m.r, ih = H - m.t - m.b, n = serie.length;
     const { max, pas } = echelle(v(maxBrut) * 1.05);
     const y = x => m.t + ih - x / max * ih, y0 = m.t + ih;
@@ -126,8 +126,13 @@
       s.push(`<text x="${pts[li][0] + 10}" y="${pts[li][1] + 4}" class="tp-lbl tp-fort">Prév. ${dec(v(serie[li].previsionnel), dd)}</text></g>`);
     }
     const yEnc = y(v(serie[li].encaissements)), yDec = y(v(serie[li].decaissements));
-    if (!avecPrev || Math.abs(yEnc - y(v(serie[li].previsionnel))) > 16) s.push(`<text class="tp-fade tp-lbl tp-fort" x="${lx - bw / 2 - 1}" y="${yEnc - 6}" text-anchor="middle">${dec(v(serie[li].encaissements), dd)}</text>`);
-    s.push(`<text class="tp-fade tp-lbl" x="${lx + bw / 2 + 1}" y="${yDec - 6}" text-anchor="middle">${dec(v(serie[li].decaissements), dd)}</text>`);
+    // Deux barres voisines de hauteur proche : les étiquettes s'empilent au
+    // lieu de se chevaucher.
+    const proches = Math.abs(yEnc - yDec) < 14, haut0 = Math.min(yEnc, yDec);
+    const yLe = proches ? haut0 - 20 : yEnc - 6, yLd = proches ? haut0 - 6 : yDec - 6;
+    const xLe = proches ? lx : lx - bw / 2 - 1, xLd = proches ? lx : lx + bw / 2 + 1;
+    if (!avecPrev || Math.abs(yLe - y(v(serie[li].previsionnel))) > 16) s.push(`<text class="tp-fade tp-lbl tp-fort" x="${xLe}" y="${yLe}" text-anchor="middle" fill="${C.enc}">${dec(v(serie[li].encaissements), dd)}</text>`);
+    s.push(`<text class="tp-fade tp-lbl" x="${xLd}" y="${yLd}" text-anchor="middle">${dec(v(serie[li].decaissements), dd)}</text>`);
     serie.forEach((_, i) => s.push(`<rect class="tp-hit" data-i="${i}" x="${m.l + bande * i}" y="${m.t}" width="${bande}" height="${ih}" fill="transparent"/>`));
     s.push('</svg>');
     hote.innerHTML = s.join('');
@@ -170,14 +175,30 @@
     const W = hote.clientWidth || 640, n = barres.length, etroit = W / n < 70, H = etroit ? 310 : 340;
     const m = { t: 36, r: 8, b: etroit ? 72 : 42, l: 44 };
     const iw = W - m.l - m.r, ih = H - m.t - m.b;
-    const { pas } = echelle(v(haut - bas) * 1.08);
-    const lo = Math.floor(v(bas) / pas + 1e-9) * pas, hi = Math.ceil(v(haut) * 1.06 / pas - 1e-9) * pas;
+    const niveaux = barres.flatMap(b => (b.t === 'total' ? [b.v] : [b.a, b.b]));
+    const minN = Math.min(...niveaux), maxN = Math.max(...niveaux);
+    // Flux petits devant le solde (cas courant) : l'axe part près du plus bas
+    // niveau atteint, sinon les postes ne seraient que des traits. Le
+    // tronquage est écrit sous le graphique.
+    const tronque = minN > 0 && (maxN - minN) < 0.35 * maxN;
+    let lo, hi, pas;
+    if (tronque) {
+      const ecartN = Math.max(v(maxN - minN), v(maxN) * 0.004);
+      pas = echelle(ecartN * 1.6).pas;
+      lo = Math.max(0, Math.floor((v(minN) - ecartN * 0.35) / pas) * pas);
+      hi = Math.ceil((v(maxN) + ecartN * 0.2) / pas - 1e-9) * pas;
+      barres.forEach(b => { if (b.t === 'total') b.a = lo * u.diviseur; });
+    } else {
+      pas = echelle(v(haut - bas) * 1.08).pas;
+      lo = Math.floor(v(bas) / pas + 1e-9) * pas;
+      hi = Math.ceil(v(haut) * 1.06 / pas - 1e-9) * pas;
+    }
     const y = x => m.t + ih - (x - lo) / ((hi - lo) || 1) * ih;
     const bande = iw / n, bw = Math.min(46, bande * 0.62), dd = decimales(pas) || 1;
     const s = [`<svg width="${W}" height="${H}" role="img" aria-label="Pont de trésorerie de la période">`];
     const d0 = decimales(pas);
     for (let val = lo; val <= hi + 1e-9; val += pas) {
-      s.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${y(val)}" y2="${y(val)}" stroke="${Math.abs(val) < 1e-9 ? '#c9c9c9' : C.grille}"/>`);
+      s.push(`<line class="${Math.abs(val) < 1e-9 ? 'tp-gl0' : 'tp-gl'}" x1="${m.l}" x2="${W - m.r}" y1="${y(val)}" y2="${y(val)}" stroke="${Math.abs(val) < 1e-9 ? '#c9c9c9' : C.grille}"/>`);
       s.push(`<text x="${m.l - 8}" y="${y(val) + 4}" class="tp-axe" text-anchor="end">${dec(Math.abs(val) < 1e-9 ? 0 : val, d0)}</text>`);
     }
     s.push(`<text x="${Math.max(m.l - 34, 2)}" y="${m.t - 14}" class="tp-axe">${u.libelle}</text>`);
@@ -189,7 +210,8 @@
         const nx = m.l + bande * (i + 1) + (bande - bw) / 2;
         s.push(`<line class="tp-fade" style="transition-delay:${dl + 200}ms" x1="${x + bw}" x2="${nx}" y1="${y(v(b.fin))}" y2="${y(v(b.fin))}" stroke="#9a9a9a" stroke-dasharray="3 3"/>`);
       }
-      const lab = b.t === 'total' ? dec(v(b.v), dd) : (b.v > 0 ? '+' : '−') + dec(v(Math.abs(b.v)), dd);
+      const dv = Math.abs(v(b.v)) < 1 ? 2 : dd;
+      const lab = b.t === 'total' ? dec(v(b.v), Math.min(dd, 1) || 1) : (b.v > 0 ? '+' : '−') + dec(v(Math.abs(b.v)), dv);
       s.push(`<text class="tp-fade tp-lbl${b.t === 'total' ? ' tp-fort' : ''}" style="transition-delay:${dl + 150}ms" x="${x + bw / 2}" y="${top - 6}" text-anchor="middle">${lab}</text>`);
       if (etroit) {
         const lx = x + bw / 2, ly = H - m.b + 14;
@@ -201,7 +223,7 @@
       s.push(`<rect class="tp-hit" data-i="${i}" x="${m.l + bande * i}" y="${m.t}" width="${bande}" height="${ih}" fill="transparent"/>`);
     });
     s.push('</svg>');
-    hote.innerHTML = s.join('');
+    hote.innerHTML = s.join('') + (tronque ? `<p class="tp-note">Axe tronqué : il commence à ${dec(lo, decimales(pas))} ${u.libelle} pour rendre les flux lisibles.</p>` : '');
     const tip = infobulle(hote);
     hote.querySelectorAll('.tp-hit').forEach(el => {
       el.addEventListener('mouseenter', () => {
@@ -232,7 +254,7 @@
       s.push(`<circle class="tp-arc" data-i="${i}" cx="${S / 2}" cy="${S / 2}" r="${r}" fill="none" stroke="${couleurNature(d, i)}" stroke-width="${sw}" stroke-dasharray="0 ${circ}" data-len="${Math.max(len - 2, 0.1)}" data-circ="${circ}" stroke-dashoffset="${-acc}" style="transition-delay:${REDUIT ? 0 : i * 140}ms"/>`);
       acc += len;
     });
-    s.push(`</g><text x="${S / 2}" y="${S / 2 - 4}" text-anchor="middle" class="tp-centre" data-compte="${total / u.diviseur}" data-format="dec">0</text>
+    s.push(`</g><text x="${S / 2}" y="${S / 2 - 4}" text-anchor="middle" class="tp-centre" data-compte="${total / u.diviseur}" data-format="dec" data-dec="${u.diviseur === 1e6 ? 2 : 0}">0</text>
       <text x="${S / 2}" y="${S / 2 + 16}" text-anchor="middle" class="tp-axe">${u.libelle} décaissés</text></svg>`);
     hote.innerHTML = s.join('');
     legende.innerHTML = legendeRepartition(postes);
