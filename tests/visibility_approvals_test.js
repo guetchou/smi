@@ -17,6 +17,7 @@ async function main(){
   requireAnyRole:(user,...roles)=>[user.role,...(user.roles||[])].some(role=>roles.includes(role)),
   httpError:(_res,error)=>{throw error},
   critereApprobation:require('../backend/services/decaissement-file').critereApprobation,
+  derogationDossier:require('../backend/services/cash-out-exception').derogationDossier,
   db:{query:async(sql,params)=>{
    assert(/COALESCE\((source_operation|o)\.statut/.test(sql));
    const visible=documents.filter(p=>!p.operation_annulee);
