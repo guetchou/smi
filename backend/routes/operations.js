@@ -1636,7 +1636,7 @@ router.put('/:id/resoumettre', async (req, res) => {
       UPDATE parapheur SET statut='rejete', updated_at=NOW()
       WHERE ref_source_table='operations' AND ref_source_id=? AND statut NOT IN ('approuve','rejete')
     `, [op.id]);
-    const transmis = hasRole(req.user, 'assistante_direction');
+    const transmis = ([req.user.role, ...(Array.isArray(req.user.roles) ? req.user.roles : [])].includes('assistante_direction'));
     const dossier = await tx.execute(`
       INSERT INTO parapheur (type, titre, statut, priorite, initiateur_id, montant,
         ref_source_table, ref_source_id, transmis_par_id, transmis_par_role)
