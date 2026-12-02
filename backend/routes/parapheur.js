@@ -350,7 +350,7 @@ router.get('/alertes/echeances', async (req, res) => {
 router.get('/:id', async (req, res) => {
   try {
     const p = await db.queryOne(`
-      SELECT p.*, CASE WHEN source_operation.statut='annule' THEN 1 ELSE 0 END AS operation_annulee, CASE WHEN source_operation.type_op='decaissement'
+      SELECT p.*, source_operation.created_by AS operation_createur_id, CASE WHEN source_operation.statut='annule' THEN 1 ELSE 0 END AS operation_annulee, CASE WHEN source_operation.type_op='decaissement'
                        AND source_operation.statut NOT IN ('annule','valide')
                        AND COALESCE(source_operation.dec_statut,'') <> 'paye'
                   THEN 1 ELSE 0 END AS operation_annulable,
@@ -365,6 +365,7 @@ router.get('/:id', async (req, res) => {
     if (!p) return res.status(404).json({ ok: false, error: 'Introuvable' });
 
     const canView = p.initiateur_id === req.user.id
+      || (p.type === 'decaissement' && Number(p.operation_createur_id) === Number(req.user.id))
       || requireAnyRole(req.user, 'admin', 'dg', 'manager', 'assistante_direction')
       || (p.statut === 'delegue' || p.statut === 'en_avis');
     const canViewCash = requireAnyRole(req.user, 'finance') && p.type === 'decaissement'
@@ -428,6 +429,50 @@ router.get('/:id', async (req, res) => {
     }
 
     res.json({ ok: true, data: { ...p, actions, decaissement, operation_derogation: derogationDossier(req.user, p), operation_cloture_derogatoire: derogationCloture(req.user, p) } });
+  } catch (e) { httpError(res, e); }
+});
+
+router.post('/:id/complement', async (req, res) => {
+  if (!requireAnyRole(req.user, 'admin', 'dg')) {
+    return res.status(403).json({ error: 'Accès refusé' });
+  }
+  const message = String(req.body?.message || '').trim();
+  if (!message || message.length > 1000) {
+    return res.status(400).json({ error: 'Indiquez les informations à compléter (1 à 1 000 caractères).' });
+  }
+  try {
+    const result = await db.transaction(async tx => {
+      const dossier = await tx.queryOne(`
+        SELECT p.id, o.id AS operation_id, o.created_by, u.actif
+        FROM parapheur p
+        JOIN operations o ON o.id=p.ref_source_id
+        JOIN users u ON u.id=o.created_by
+        WHERE p.id=? AND p.ref_source_table='operations' AND p.type='decaissement'
+          AND o.type_op='decaissement'
+        FOR UPDATE
+      `, [req.params.id]);
+      if (!dossier || Number(dossier.actif) !== 1) return null;
+      const type = 'NOTIF_DEC_COMPLEMENT';
+      const existing = await tx.queryOne(`
+        SELECT id FROM notif_messages
+        WHERE type=? AND src_table='parapheur' AND src_id=?
+          AND user_id=? AND message=? AND statut='non_lue'
+        LIMIT 1
+      `, [type, dossier.id, dossier.created_by, message]);
+      if (existing) return { id: existing.id, deja_envoyee: true };
+      const notification = await tx.execute(`
+        INSERT INTO notif_messages (type, titre, message, user_id, src_table, src_id)
+        VALUES (?, ?, ?, ?, 'parapheur', ?)
+      `, [type, 'Décaissement à compléter · dossier n° ' + dossier.id, message, dossier.created_by, dossier.id]);
+      await tx.execute(`
+        INSERT INTO audit_logs (table_name, record_id, action, details, user_id)
+        VALUES ('operations', ?, 'dec_complement_demande', ?, ?)
+      `, [dossier.operation_id, JSON.stringify({ dossier_id: dossier.id, notification_id: notification.insertId,
+        destinataire_id: dossier.created_by }), req.user.id]);
+      return { id: notification.insertId, deja_envoyee: false };
+    });
+    if (!result) return res.status(404).json({ error: 'Décaissement ou auteur actif introuvable.' });
+    res.json({ ok: true, ...result });
   } catch (e) { httpError(res, e); }
 });
 
