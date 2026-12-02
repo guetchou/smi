@@ -15,6 +15,8 @@
 <script src="/js/modules/dashboard-charts.js"></script>
 <script src="/js/modules/operations-table.js"></script>
 <link rel="stylesheet" href="/css/operations-table.css">
+<link rel="stylesheet" href="/css/tresorerie-pilotage.css">
+<script src="/js/pages/tresorerie-pilotage.js"></script>
 <script src="/js/core/navigation.js"></script>
 <script src="/js/core/transport.js"></script>
 <script src="/js/modules/agents.js"></script>
@@ -3701,19 +3703,19 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
 
       <!-- La bande chevauche le héros de 26 px : deux plans, pas un empilement. -->
       <div class="tb-bande" data-rangee="bande">
-        <div class="tb-kp" onclick="showPage('operations');setOpsFilter('month')" title="Voir les encaissements">
+        <div class="tb-kp" onclick="showPage('operations',{vueOps:'journal'});setOpsFilter('month')" title="Voir les encaissements">
           <div class="c">Recettes</div>
           <div class="v text-2xl" id="tete-recettes" style="color:var(--c-green)">—</div>
           <div class="d" id="tete-rec-diff">période précédente</div>
           <div id="tete-rec-spark" class="tuile-courbe"></div>
         </div>
-        <div class="tb-kp" onclick="showPage('operations');setOpsFilter('month')" title="Voir les décaissements">
+        <div class="tb-kp" onclick="showPage('operations',{vueOps:'journal'});setOpsFilter('month')" title="Voir les décaissements">
           <div class="c">Dépenses</div>
           <div class="v text-2xl" id="tete-depenses" style="color:var(--c-danger)">—</div>
           <div class="d" id="tete-dep-diff">période précédente</div>
           <div id="tete-dep-spark" class="tuile-courbe"></div>
         </div>
-        <div class="tb-kp" onclick="showPage('operations')" title="Voir toutes les opérations du mois">
+        <div class="tb-kp" onclick="showPage('operations',{vueOps:'journal'})" title="Voir toutes les opérations du mois">
           <div class="c">Opérations</div>
           <div class="v" id="kpi-ops" style="color:var(--c-orange)">—</div>
           <div class="d">Ce mois</div>
@@ -4351,7 +4353,10 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
              barre de titre les porte déjà, comme sur tous les autres écrans. -->
         <div class="card ops-command-card p-4 rounded-2xl flex flex-col justify-between">
           <div class="ops-workspace-switcher">
-            <button type="button" class="ops-workspace-link is-active">
+            <button type="button" class="ops-workspace-link is-active" data-ops-vue="tresorerie" onclick="afficherVueOps('tresorerie')">
+              <span class="ops-workspace-title">Position de trésorerie</span>
+            </button>
+            <button type="button" class="ops-workspace-link" data-ops-vue="journal" onclick="afficherVueOps('journal')">
               <span class="ops-workspace-title">Journal validé</span>
             </button>
             <button type="button" onclick="openDecaissements()" class="ops-workspace-link">
@@ -4388,6 +4393,11 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
         </div>
 
       </section>
+
+      <!-- Vue d'ouverture : Position de trésorerie (PRD-tresorerie-pilotage-20261202).
+           Le journal ci-dessous devient la seconde vue, inchangé. -->
+      <div id="ops-vue-tresorerie" class="mb-4"></div>
+      <div id="ops-vue-journal" class="hidden">
 
       <!-- Anomalies : repliees, elles ne poussent plus le journal hors de
            l'ecran (13 cartes avant le tableau, vu en production le 29/09/2026). -->
@@ -4450,13 +4460,16 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
             <button onclick="setOpsFilter('year')"    id="ops-flt-year"    class="ops-flt-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 text-slate-600 hover:bg-blue-50 hover:border-blue-300 hover:text-blue-700 transition-colors">Année</button>
             <button onclick="setOpsFilter('all')"     id="ops-flt-all"     class="ops-flt-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 text-slate-600 hover:bg-blue-50 hover:border-blue-300 hover:text-blue-700 transition-colors">Tout</button>
           </div>
-          <div class="ops-filter-grid grid grid-cols-5 gap-3">
+          <div class="ops-filter-grid grid grid-cols-6 gap-3">
             <input type="date" id="f-debut" class="text-sm" onchange="opsOffset=0;clearOpsFilterBtn();loadOperations()">
             <input type="date" id="f-fin" class="text-sm" onchange="opsOffset=0;clearOpsFilterBtn();loadOperations()">
             <select id="f-type" class="text-sm" onchange="opsOffset=0;clearOpsFilterBtn();loadOperations()">
               <option value="">Tous mouvements</option>
               <option value="encaissement">Encaissements validés</option>
               <option value="decaissement">Décaissements validés</option>
+            </select>
+            <select id="f-position" class="text-sm" aria-label="Compte" onchange="opsOffset=0;loadOperations()">
+              <option value="">Tous les comptes</option>
             </select>
             <input type="text" id="f-search" placeholder="Rechercher..." class="text-sm" oninput="searchOps()">
             <button onclick="opsOffset=0;_opsUseDefaultScope=false;loadOperations()" class="btn btn-primary text-sm">Filtrer</button>
@@ -4505,6 +4518,7 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
           </div>
         </aside>
       </div>
+      </div><!-- /ops-vue-journal -->
     </div>
 
     <!-- === PAGE SALAIRES === -->
@@ -9515,6 +9529,76 @@ let opsOffset = 0, opsTotal = 0;
 let _opsActiveFilter = null;
 let _opsUseDefaultScope = true;
 
+/* Mouvements caisse/banque : deux vues dans la même page.
+   « Position de trésorerie » ouvre l'écran ; « Journal validé » garde le
+   journal tel qu'il était. Les cartes de la première vue ouvrent la seconde
+   déjà filtrée (PRD-tresorerie-pilotage-20261202). */
+let _opsVue = 'tresorerie';
+let _opsComptesCharges = false;
+function afficherVueOps(vue, options = {}) {
+  _opsVue = vue === 'journal' ? 'journal' : 'tresorerie';
+  document.getElementById('ops-vue-tresorerie')?.classList.toggle('hidden', _opsVue !== 'tresorerie');
+  document.getElementById('ops-vue-journal')?.classList.toggle('hidden', _opsVue !== 'journal');
+  document.querySelectorAll('#page-operations [data-ops-vue]').forEach(b => {
+    const actif = b.dataset.opsVue === _opsVue;
+    b.classList.toggle('is-active', actif);
+    b.setAttribute('aria-pressed', String(actif));
+  });
+  if (_opsVue === 'tresorerie') {
+    window.TalaTresorerie?.ouvrir(document.getElementById('ops-vue-tresorerie'), { api, actions: actionsTresorerie() });
+    return false;
+  }
+  chargerComptesJournal();
+  if (!options.sansChargement) {
+    if (_opsActiveFilter) setOpsFilter(_opsActiveFilter);
+    else { opsOffset = 0; _opsUseDefaultScope = true; loadOperations(); }
+  }
+  if (!options.skipPendingDec) loadPendingDec();
+  loadOperationSyncErrors();
+  return false;
+}
+async function chargerComptesJournal() {
+  const sel = document.getElementById('f-position');
+  if (!sel || _opsComptesCharges) return;
+  const data = await api('/operations/positions').catch(() => null);
+  const liste = data?.positions || (Array.isArray(data) ? data : []);
+  if (!liste.length) return;
+  _opsComptesCharges = true;
+  const courant = sel.value;
+  sel.innerHTML = '<option value="">Tous les comptes</option>' + liste.map(p => `<option value="${Number(p.id)}">${_esc(p.libelle || p.code || 'Compte')}</option>`).join('');
+  sel.value = courant;
+}
+/* Ouvre le journal filtré : période (clé de setOpsFilter), sens, compte. */
+async function ouvrirJournalOps({ periode = 'month', type = '', positionId = '' } = {}) {
+  await chargerComptesJournal();
+  const t = document.getElementById('f-type'); if (t) t.value = type;
+  const s = document.getElementById('f-search'); if (s) s.value = '';
+  const pos = document.getElementById('f-position');
+  if (pos) {
+    if (positionId && ![...pos.options].some(o => o.value === String(positionId))) pos.add(new Option('Compte ' + positionId, String(positionId)));
+    pos.value = positionId ? String(positionId) : '';
+  }
+  afficherVueOps('journal', { sansChargement: true });
+  setOpsFilter(periode);
+  document.getElementById('ops-vue-journal')?.scrollIntoView({ behavior: 'auto', block: 'start' });
+  return false;
+}
+function actionsTresorerie() {
+  return {
+    'journal-jour-dec': () => ouvrirJournalOps({ periode: 'today', type: 'decaissement' }),
+    'journal-jour': () => ouvrirJournalOps({ periode: 'today' }),
+    'journal-compte': d => ouvrirJournalOps({ periode: 'month', positionId: d.id }),
+    decaissements: () => openDecaissements(),
+    anomalies: () => {
+      afficherVueOps('journal');
+      const panneau = document.getElementById('ops-sync-errors-panel');
+      if (panneau && !panneau.classList.contains('hidden')) { panneau.open = true; panneau.scrollIntoView({ behavior: 'auto', block: 'start' }); }
+    },
+    comptabilite: () => showPage('comptabilite-dashboard'),
+    'sans-piece': () => ouvrirJournalOps({ periode: 'year', type: 'decaissement' }),
+  };
+}
+
 function setOpsFilter(key) {
   const today = new Date();
   const fmt = d => d.toISOString().slice(0, 10);
@@ -10468,10 +10552,7 @@ function showPage(name, options = {}) {
   if (name === 'dashboard') refreshDashboard();
   if (name === 'rh-overview') loadRhOverview();
   if (name === 'operations') {
-    if (_opsActiveFilter) setOpsFilter(_opsActiveFilter);
-    else { opsOffset = 0; _opsUseDefaultScope = true; loadOperations(); }
-    if (!options.skipPendingDec) loadPendingDec();
-    loadOperationSyncErrors();
+    afficherVueOps(options.vueOps || _opsVue, { skipPendingDec: options.skipPendingDec });
   }
   if (name === 'comptabilite-dashboard') {
     ouvrirComptabiliteGenerale('comptabilite-dashboard', loadAccountingDashboard);
@@ -11005,7 +11086,9 @@ async function loadOperations() {
   if (fin) params.set('fin', fin);
   if (type) params.set('type', type);
   if (search) params.set('search', search);
-  if (_opsUseDefaultScope && !debut && !fin && !type && !search && opsOffset === 0) params.set('scope', 'today_or_latest');
+  const positionId = document.getElementById('f-position')?.value || '';
+  if (positionId) params.set('position_id', positionId);
+  if (_opsUseDefaultScope && !debut && !fin && !type && !search && !positionId && opsOffset === 0) params.set('scope', 'today_or_latest');
 
   document.getElementById('ops-tbody').innerHTML = skeletonTable(6, 7);
   const data = await api('/operations?' + params);
@@ -11921,7 +12004,8 @@ async function openDecaissements(approvalOnly = canApproveDec()) {
   if (title) title.textContent = approvalOnly ? 'Décaissements à approuver' : 'Décaissements non payés';
   const all = document.getElementById('dec-pending-all');
   if (all) all.hidden = !approvalOnly;
-  showPage('operations', { skipPendingDec: true });
+  if (_activePage === 'operations') afficherVueOps('journal', { skipPendingDec: true });
+  else showPage('operations', { skipPendingDec: true, vueOps: 'journal' });
   await loadPendingDec();
   document.getElementById('dec-pending-section')?.scrollIntoView({ behavior: 'auto', block: 'start' });
   return false;
