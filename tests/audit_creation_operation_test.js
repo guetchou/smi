@@ -83,6 +83,7 @@ function chargerRoutes({ base }) {
       verrouDeCloture: async () => null,
       verrouPourOperation: async () => null,
     },
+    '../services/cash-out-exception': vrai('cash-out-exception.js'),
     '../services/decaissement-file': {
       criteresFileActionnable: () => ({ where: '1=1', params: [] }),
       criteresFileComplete: () => ({ where: '1=1', params: [] }),

@@ -19,6 +19,7 @@ const {
 } = require('../services/notif');
 const { attemptAutomaticAccountingForOperation } = require('../services/accounting');
 const { buildOperationView } = require('../services/finance-operations');
+const { demandeDerogation } = require('../services/cash-out-exception');
 const { verifierSeuilApprobation } = require('../services/seuils-approbation');
 const {
   FinanceOperationCanonicalError,
@@ -182,7 +183,9 @@ async function requireApprovalSeparation(req, res, next) {
     const operation = await getDec(req.params.id);
     if (!operation) return next();
     if (operation.dec_statut !== 'soumis') return next();
-    assertApprovalSeparation(operation, req.user?.id);
+    if (!demandeDerogation(req.user, operation.id, operation.montant)) {
+      assertApprovalSeparation(operation, req.user?.id);
+    }
     return next();
   } catch (error) {
     if (error instanceof CashOutSeparationError) {

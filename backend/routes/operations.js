@@ -20,6 +20,7 @@ const {
   capaciteDe, approbationsDe, enregistrerApprobation, evaluer,
   niveauPourMontant, aDejaApprouve,
 } = require('../services/approbations');
+const { derogationDossier, MOTIF: MOTIF_DEROGATION } = require('../services/cash-out-exception');
 const { STATUTS_DECISION, critereApprobation, criteresFileActionnable, criteresFileComplete } = require('../services/decaissement-file');
 const { creerEntreeParapheur } = require('../services/parapheur');
 const { attemptAutomaticAccountingForOperation } = require('../services/accounting');
@@ -1698,19 +1699,21 @@ router.put('/:id/valider', async (req, res) => {
   try {
     issue = await db.transaction(async (tx) => {
       const current = await tx.queryOne(
-        'SELECT statut, dec_statut, created_by, submitted_by FROM operations WHERE id=? FOR UPDATE', [op.id],
+        'SELECT statut, dec_statut, created_by, submitted_by, montant FROM operations WHERE id=? FOR UPDATE', [op.id],
       );
       if (!current || current.statut === 'annule' || current.dec_statut !== 'soumis') {
         return { refus: { statut: 409, code: 'DECAISSEMENT_NON_SOUMIS', error: 'Ce décaissement ne peut plus être approuvé' } };
       }
-      if ([current.created_by, current.submitted_by].some(id => Number(id) === Number(req.user.id))) {
-        return { refus: { statut: 403, code: 'AUTO_APPROBATION_INTERDITE', error: 'Le créateur ou le soumetteur ne peut pas approuver sa demande' } };
-      }
       const dossier = await tx.queryOne(
-        "SELECT id, statut FROM parapheur WHERE ref_source_table='operations' AND ref_source_id=? ORDER BY id DESC LIMIT 1 FOR UPDATE",
+        "SELECT id, statut, type, initiateur_id, ref_source_table, ref_source_id, montant FROM parapheur WHERE ref_source_table='operations' AND ref_source_id=? ORDER BY id DESC LIMIT 1 FOR UPDATE",
         [op.id],
       );
-      if (!dossier || !STATUTS_DECISION.includes(dossier.statut)) {
+      const derogation = Number(current.created_by) === Number(req.user.id)
+        && Number(current.montant) === Number(dossier?.montant) && derogationDossier(req.user, dossier);
+      if (!derogation && [current.created_by, current.submitted_by].some(id => Number(id) === Number(req.user.id))) {
+        return { refus: { statut: 403, code: 'AUTO_APPROBATION_INTERDITE', error: 'Le créateur ou le soumetteur ne peut pas approuver sa demande' } };
+      }
+      if (!dossier || (!derogation && !STATUTS_DECISION.includes(dossier.statut))) {
         return { refus: { statut: 409, code: 'DOSSIER_NON_TRANSMIS', error: 'Le dossier doit être transmis avant approbation' } };
       }
 
@@ -1728,6 +1731,19 @@ router.put('/:id/valider', async (req, res) => {
       if (!inscription.ok) {
         return { refus: { statut: 409, code: inscription.code,
           error: 'Décaissement sans dossier de parapheur — approbation impossible' } };
+      }
+
+      if (derogation) {
+        await tx.execute(`
+          INSERT INTO audit_logs (table_name, record_id, action, details, user_id)
+          VALUES ('operations', ?, 'dec_approbation_derogatoire', ?, ?)
+        `, [op.id, JSON.stringify({ dossier_id: dossier.id, motif: MOTIF_DEROGATION, niveau }), req.user.id]);
+        await tx.execute(`
+          UPDATE parapheur_actions SET commentaire=?
+          WHERE parapheur_id=? AND acteur_id=? AND action_type='approuve'
+        `, [MOTIF_DEROGATION, dossier.id, req.user.id]);
+        await tx.execute("UPDATE parapheur SET statut='transmis_dg', transmis_par_id=?, updated_at=NOW() WHERE id=?",
+          [req.user.id, dossier.id]);
       }
 
       const etat = evaluer(await approbationsDe(op.id, tx), niveau);

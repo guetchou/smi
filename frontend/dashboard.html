@@ -27047,11 +27047,11 @@ function parapheurCashApprovalBlock(p) {
 function parapheurCashApprovalButton(p) {
   const operationId = Number(p?.ref_source_id);
   if (p?.type !== 'decaissement' || p.ref_source_table !== 'operations'
-    || p.operation_annulee || !['transmis_dg', 'delegue', 'en_avis'].includes(p.statut)
-    || !canApproveDec() || Number(p.initiateur_id) === Number(currentUser?.id)
+    || p.operation_annulee || (!p.operation_derogation && !['transmis_dg', 'delegue', 'en_avis'].includes(p.statut))
+    || !canApproveDec() || (!p.operation_derogation && Number(p.initiateur_id) === Number(currentUser?.id))
     || !Number.isSafeInteger(operationId) || operationId <= 0) return '';
   return `<button type="button" class="parapheur-cash-approve" aria-label="Approuver le décaissement"
-    onclick="decAction(${operationId},'valider')">
+    title="${p.operation_derogation ? 'Approuver avec dérogation journalisée' : 'Approuver le décaissement'}" onclick="decAction(${operationId},'valider')">
     <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></svg>
   </button>`;
 }

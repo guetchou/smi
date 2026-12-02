@@ -323,6 +323,42 @@ async function mesurer() {
   );
 }
 
+async function mesurerDerogation() {
+  if (!require('../backend/services/cash-out-exception').demandeDerogation({id:3,role:'admin'},13,514075)) return;
+  const db = ouvrirBase();
+  if (ids.finance1 !== 3) {
+    db.close();
+    throw new Error('Le banc doit réserver le compte fictif 3 à la dérogation');
+  }
+  db.prepare("UPDATE users SET role='admin', roles=? WHERE id=3").run(JSON.stringify(['admin']));
+  for (const [operation, dossier, montant] of [[13,25,514075],[14,26,416000],[15,27,416000]]) {
+    db.prepare(`INSERT INTO operations (id,date,libelle,montant,type_op,position_id,statut,dec_statut,created_by,submitted_by)
+      VALUES (?,?,'Dérogation du banc',?,'decaissement',?,'en_attente','soumis',3,3)`)
+      .run(operation, ids.date, montant, ids.position);
+    db.prepare(`INSERT INTO parapheur (id,type,titre,statut,priorite,initiateur_id,montant,ref_source_table,ref_source_id)
+      VALUES (?,'decaissement','Dérogation du banc','en_attente_assistante','normal',3,?,'operations',?)`)
+      .run(dossier, montant, operation);
+  }
+  db.close();
+  jetons.DEROGATION = signerHS256({
+    id:3, role:'admin', roles:['admin'], email:'financea.approb@topcenter.cg', jti:'e2e-derogation',
+  }, env.JWT_SECRET);
+
+  const refusee = await approuver('DEROGATION', 15);
+  verifier(refusee.statut === 409, 'Une troisième opération doit refuser l’auto-approbation');
+  const directe = await approuver('DEROGATION', 13);
+  verifier(directe.statut === 200 && directe.corps?.dec_statut === 'valide', 'Le dossier 25 doit être validé par l’autorité du DG');
+  const premiere = await approuver('DEROGATION', 14);
+  verifier(premiere.statut === 200 && premiere.corps?.dec_statut === 'soumis', 'Le dossier 26 doit conserver la seconde signature');
+  const seconde = await approuver('FINANCEB', 14);
+  verifier(seconde.statut === 200 && seconde.corps?.dec_statut === 'valide', 'Finance doit pouvoir conclure le dossier 26');
+  const dbAudit = ouvrirBase();
+  const traces = dbAudit.prepare("SELECT record_id FROM audit_logs WHERE action='dec_approbation_derogatoire' AND user_id=3 ORDER BY record_id").all();
+  dbAudit.close();
+  verifier(traces.map(x => Number(x.record_id)).join(',') === '13,14', 'Les deux dérogations doivent être journalisées');
+  console.log('[recette] Dérogations des dossiers 25 et 26 vérifiées');
+}
+
 async function stopServer() {
   if (!server || server.exitCode !== null) return;
   server.kill('SIGTERM');
@@ -346,6 +382,7 @@ async function main() {
   try {
     await waitForHealth();
     await mesurer();
+    await mesurerDerogation();
   } finally {
     await stopServer();
     await supprimer(connexion);
