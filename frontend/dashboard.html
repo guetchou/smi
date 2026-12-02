@@ -27324,6 +27324,42 @@ function handleParapheurDetailKeys(event) {
   }
 }
 
+function parapheurCashDetail(p) {
+  const d = p.decaissement;
+  if (!d) return '';
+  const money = value => value == null ? '—' : Number(value).toLocaleString('fr-FR') + ' XAF';
+  const events = [
+    ['Saisie de l’opération', d.created_at, d.createur],
+    ['Soumission', d.submitted_at, d.soumetteur],
+    ['Validation finale', d.validated_at, d.valideur],
+    ['Paiement', d.paid_at, d.payeur],
+  ];
+  const row = (label, value) => `<div class="py-1"><strong>${esc(label)}</strong><br>${esc(value)}</div>`;
+  return `<section class="pdd-facts mb-4 text-sm">
+    <h4 class="font-semibold mb-2">Suivi du décaissement</h4>
+    ${row('Caisse source', d.caisse || 'Non renseignée')}
+    <ol class="my-3">
+      ${events.map(([label, date, actor]) => `<li class="py-2 border-b border-slate-100">
+        <strong>${esc(label)}</strong><br>
+        ${date ? esc(String(date).replace('T', ' ').slice(0, 16)) : 'En attente'}
+        ${date && actor ? ' · ' + esc(actor) : ''}
+      </li>`).join('')}
+    </ol>
+    <h4 class="font-semibold mt-3">Journal de trésorerie</h4>
+    ${d.mouvements.length ? d.mouvements.map(m =>
+      row(m.reference || 'Sortie de caisse', money(m.montant) + ' · Solde avant ' + money(m.solde_avant)
+        + ' · Solde après ' + money(m.solde_apres))).join('') : '<p>Aucun mouvement enregistré</p>'}
+    <h4 class="font-semibold mt-3">Comptabilité et Dolibarr</h4>
+    ${d.ecritures.length ? d.ecritures.map(e =>
+      row(e.entry_no + ' · Journal ' + e.journal_code,
+        ({ draft: 'Brouillon', posted: 'Validée', cancelled: 'Annulée' })[e.status] || e.status)
+      + row('Débit / Crédit', money(e.debit) + ' / ' + money(e.credit))
+      + row('Dolibarr', e.dolibarr_reference && e.dolibarr_piece
+        ? e.dolibarr_reference + ' · Pièce n° ' + e.dolibarr_piece : 'Export non confirmé')).join('')
+      : '<p>Aucune écriture SMI liée à cette opération</p>'}
+  </section>`;
+}
+
 async function openParapheurDetail(id) {
   const trigger = document.activeElement;
   const r = await api(`/parapheur/${id}`);
@@ -27335,10 +27371,10 @@ async function openParapheurDetail(id) {
   const actionsHtml = (p.actions || []).map(a => `
     <div class="flex items-start gap-2 text-xs py-2 border-b border-slate-100 last:border-0">
       <span class="w-28 text-slate-400 flex-shrink-0">${(a.created_at||'').substring(0,16)}</span>
-      <span class="font-medium text-slate-700">${a.acteur_nom || '—'}</span>
-      <span class="text-slate-500">${a.action_type.replace(/_/g,' ')}</span>
+      <span class="font-medium text-slate-700">${esc(a.acteur_nom || '—')}</span>
+      <span class="text-slate-500">${esc(a.action_type.replace(/_/g,' '))}</span>
       ${a.is_interim ? '<span class="bg-amber-100 text-amber-700 px-1 rounded text-xs">intérim</span>' : ''}
-      ${a.commentaire ? `<span class="text-slate-600 italic ml-1">${a.commentaire}</span>` : ''}
+      ${a.commentaire ? `<span class="text-slate-600 italic ml-1">${esc(a.commentaire)}</span>` : ''}
     </div>`).join('') || '<p class="text-slate-400 text-xs py-2">Aucune action</p>';
 
   const drawer = document.getElementById('parapheur-detail-drawer');
@@ -27357,6 +27393,7 @@ async function openParapheurDetail(id) {
       ${p.echeance_legale ? `<div><span class="text-slate-400">Échéance légale</span><br><strong>${p.echeance_legale}</strong></div>` : ''}
       ${p.note_assistante ? `<div class="col-span-2"><span class="text-slate-400">Note assistante</span><br><em>${p.note_assistante}</em>${p.transmis_par_role==='interim'?' <span class="text-xs bg-amber-100 text-amber-700 px-1 rounded">intérim</span>':''}</div>` : ''}
     </div>
+    ${parapheurCashDetail(p)}
     ${parapheurCashApprovalBlock(p)}
     <div class="pdd-actions mt-3">${parapheurCancelButton(p)}</div>
     <h4 class="font-semibold text-slate-700 text-sm mb-2 mt-3">Historique des actions</h4>
