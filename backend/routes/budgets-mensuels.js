@@ -67,6 +67,30 @@ router.get('/:periode', route(async req => {
   return lire(row);
 }));
 
+router.get('/:periode/sources/paie', route(async req => {
+  const periode = periodeValide(req.params.periode);
+  const row = await db.queryOne('SELECT preparateur_id FROM budget_mensuel WHERE periode=?', [periode]);
+  autoriserLecture(row, req.user);
+  const [annee, mois] = periode.split('-').map(Number);
+  const stats = await db.queryOne(`
+    SELECT COUNT(*) AS nombre,
+           COALESCE(SUM(CASE WHEN COALESCE(retenue_avance,0)>0
+             THEN COALESCE(net_a_verser,0) ELSE COALESCE(net_a_payer,0) END),0) AS total
+    FROM bulletins_salaire
+    WHERE annee=? AND mois=? AND statut='valide' AND annule_at IS NULL
+  `, [annee, mois]);
+  const montant = Number(stats.total);
+  if (!Number.isSafeInteger(montant) || montant < 0) {
+    throw error(422, 'Le total net de la paie doit être vérifié avant import.');
+  }
+  return {
+    nombre: Number(stats.nombre),
+    montant,
+    ligne: montant > 0 ? { source: 'paie', reference: 'paie-net-' + periode, sens: 'decaissement',
+      libelle: 'Salaires nets restant à verser', quantite: 1, prixUnitaire: montant, dejaRegle: 0 } : null,
+  };
+}));
+
 router.put('/:periode', route(req => db.transaction(async tx => {
   const periode = periodeValide(req.params.periode);
   const { lignes, soldeOuverture = null, revision } = req.body || {};

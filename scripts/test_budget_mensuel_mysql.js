@@ -20,6 +20,15 @@ async function main() {
     await c.query(`
       CREATE TABLE users (id INT PRIMARY KEY, role VARCHAR(40), actif INT);
       INSERT INTO users VALUES (1,'assistante_direction',1),(2,'dg',1),(3,'finance',1);
+      CREATE TABLE bulletins_salaire (annee INT, mois INT, statut VARCHAR(20), annule_at DATETIME,
+        retenue_avance DECIMAL(15,2), net_a_verser DECIMAL(15,2), net_a_payer DECIMAL(15,2));
+      INSERT INTO bulletins_salaire VALUES
+        (2026,11,'valide',NULL,0,120000,120000),
+        (2026,11,'valide',NULL,5000,55000,60000),
+        (2026,11,'paye',NULL,0,30000,30000),
+        (2026,11,'valide',NOW(),0,10000,10000),
+        (2026,11,'brouillon',NULL,0,20000,20000);
+
     `);
     const schema = fs.readFileSync(require.resolve('../backend/migrations/012_workflow.sql'), 'utf8');
     await c.query(schema.slice(schema.indexOf('CREATE TABLE parapheur'), schema.indexOf('CREATE TABLE parapheur_interim')));
@@ -46,12 +55,17 @@ async function main() {
           body: body == null ? undefined : JSON.stringify(body) });
         return [r.status, await r.json()];
       }
+      const [paieStatus, paie] = await call(1, 'GET', '/sources/paie');
+      assert.equal(paieStatus, 200);
+      assert.deepEqual([paie.data.nombre, paie.data.montant], [2, 175000]);
+      assert.equal(paie.data.ligne.reference, 'paie-net-2026-11');
       const lignes = [{ libelle: 'Internet', sens: 'decaissement', echeance: '2026-11-20',
         prixUnitaire: 60100, quantite: 2 }];
       const [code, initial] = await call(1, 'PUT', '', { lignes, soldeOuverture: 300000 });
       assert.equal(code, 200, JSON.stringify(initial));
       assert.equal(initial.data.calcul.soldeProjete, 179800);
       assert.equal((await call(3, 'GET'))[0], 403);
+      assert.equal((await call(3, 'GET', '/sources/paie'))[0], 403);
       const [submitted, submission] = await call(1, 'POST', '/soumettre', { revision: initial.data.revision });
       assert.equal(submitted, 200, JSON.stringify(submission));
       assert.equal((await call(1, 'PUT', '', { lignes, revision: initial.data.revision }))[0], 409);

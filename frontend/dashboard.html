@@ -16412,6 +16412,7 @@ async function chargerBudgetMensuel() {
       <div class="mt-3" id="budget-mensuel-lignes"></div>
       <div class="flex flex-wrap gap-2">
         <button type="button" class="btn btn-secondary" onclick="document.getElementById('budget-mensuel-lignes').append(budgetMensuelLigne())">Ajouter une ligne</button>
+        <button type="button" class="btn btn-secondary" onclick="reprendrePaieBudgetMensuel()">Reprendre le net de la paie</button>
         <button type="submit" class="btn btn-secondary">Enregistrer le brouillon</button>
         <button type="button" class="btn btn-primary" onclick="enregistrerBudgetMensuel(true)">Transmettre au DG</button>
       </div>
@@ -16419,6 +16420,23 @@ async function chargerBudgetMensuel() {
     ${d?.parapheur_id ? `<button class="btn btn-secondary mt-3" type="button" onclick="showPage('parapheur'); openParapheurDetail(${Number(d.parapheur_id)})">Ouvrir le Parapheur</button>` : ''}`;
   const liste = document.getElementById('budget-mensuel-lignes');
   if (liste) for (const line of d?.donnees.lignes || []) liste.append(budgetMensuelLigne(line));
+}
+
+async function reprendrePaieBudgetMensuel() {
+  const periode = document.getElementById('budget-mensuel-periode').value;
+  const liste = document.getElementById('budget-mensuel-lignes');
+  const r = await api(`/budgets/mensuels/${periode}/sources/paie`, { noCache: true });
+  if (!r?.ok || !liste?.isConnected || document.getElementById('budget-mensuel-periode').value !== periode) return;
+  if (!r.data.ligne) { showToast('Aucun salaire net validé restant à verser pour ce mois.', 'info'); return; }
+  const ligne = r.data.ligne;
+  const existante = [...liste.querySelectorAll('fieldset')].find(row =>
+    row.querySelector('[name=source]').value === 'paie' &&
+    row.querySelector('[name=reference]').value === ligne.reference);
+  if (existante) {
+    ligne.echeance = existante.querySelector('[name=echeance]').value;
+    existante.replaceWith(budgetMensuelLigne(ligne));
+  } else liste.append(budgetMensuelLigne(ligne));
+  showToast('Paie reprise. Vérifiez le montant et renseignez l’échéance.', 'success');
 }
 
 async function enregistrerBudgetMensuel(transmettre) {
