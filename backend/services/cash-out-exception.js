@@ -18,4 +18,11 @@ function derogationDossier(user, dossier) {
   return demandeDerogation(user, dossier.ref_source_id, dossier.montant)?.id === Number(dossier.id);
 }
 
-module.exports = { demandeDerogation, derogationDossier, MOTIF };
+const MOTIF_CLOTURE = 'Dérogation ponctuelle confirmée par le DG pour lever la seconde signature sur le seul dossier 26.';
+
+function derogationCloture(user, dossier) {
+  return Number(dossier?.id) === 26 && dossier.statut === 'transmis_dg'
+    && derogationDossier(user, { ...dossier, statut: 'en_attente_assistante' });
+}
+
+module.exports = { demandeDerogation, derogationDossier, derogationCloture, MOTIF, MOTIF_CLOTURE };
