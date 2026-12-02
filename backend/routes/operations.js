@@ -12,6 +12,7 @@ const { rolesAdmisSurLEcran } = require('../services/ecrans-de-direction');
 const { creerNotification, declencherAlerte, resoudreAlerte, evaluerAlerteSoldes } = require('../services/notif');
 const { can } = require('../services/permissions');
 const budgetSvc = require('../services/budget');
+const tresoreriePilotage = require('../services/tresorerie-pilotage');
 const { soldePosition } = require('../services/solde-position');
 const { verrouDeCloture, verrouPourOperation } = require('../services/cloture-garde');
 const { estGlobal, estSoumisAAffectation } = require('../services/perimetre-caisse');
@@ -550,6 +551,25 @@ router.get('/positions', async (req, res) => {
 });
 
 // ─── GET /next-ref — Prochaine référence DEC ────────────────────────────
+
+// ─── GET /pilotage — Position de trésorerie (lecture seule) ─────────────
+// Agrégats de l'écran « Position de trésorerie » : flux par période, pont
+// de trésorerie, décaissements par nature, soldes mensuels par compte.
+// Le prévisionnel n'est joint qu'aux rôles qui lisent les budgets.
+router.get('/pilotage', async (req, res) => {
+  try {
+    const allowedIds = await assignedCashboxIds(req.user, { write: false });
+    const data = await tresoreriePilotage.lirePilotage(db, {
+      periode: String(req.query.periode || 'mois'),
+      allowedIds,
+      avecPrevisionnel: hasRole(req.user, 'admin', 'finance', 'dg'),
+    });
+    res.json(data);
+  } catch (e) {
+    console.error('[operations GET /pilotage]', e);
+    res.status(500).json({ error: 'Position de trésorerie indisponible' });
+  }
+});
 
 router.get('/next-ref', async (req, res) => {
   const requestedType = normalizeTypeOp(req.query.type || req.query.type_op || 'decaissement');

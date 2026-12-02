@@ -94,6 +94,8 @@ function chargerRoutes({ base }) {
     '../services/operation-list-options': vrai('operation-list-options.js'),
     // Le budget n est pas l objet de cette garde : l etape reste celle recue.
     '../services/budget': { ANOMALIE: 'BUDGET_SYNC_PENDING', MESSAGE_ANOMALIE: 'budget', imputerOperation: async op => op.budget_status },
+    // La position de tresorerie ne fait que lire : sans objet ici.
+    '../services/tresorerie-pilotage': { lirePilotage: async () => ({}) },
     xlsx: {},
     multer: Object.assign(() => ({ single: () => muet }), { memoryStorage: () => ({}) }),
   };
