@@ -29,6 +29,11 @@ async function main() {
         (2026,11,'valide',NOW(),0,10000,10000),
         (2026,11,'brouillon',NULL,0,20000,20000);
 
+      CREATE TABLE cnss_declarations (id INT PRIMARY KEY, date_limite DATE, statut VARCHAR(20), total_du INT, montant_paye INT);
+      CREATE TABLE dgi_declarations (id INT PRIMARY KEY, date_limite DATE, statut VARCHAR(20), total_irpp INT, montant_paye INT);
+      INSERT INTO cnss_declarations VALUES (1,'2026-11-15','deposee',60000,10000),(2,'2026-11-16','payee',35000,35000),
+        (3,'2026-12-01','deposee',42000,0);
+      INSERT INTO dgi_declarations VALUES (1,'2026-11-20','en_attente',26000,6000),(2,'2026-11-25','rejetee',15000,0);
     `);
     const schema = fs.readFileSync(require.resolve('../backend/migrations/012_workflow.sql'), 'utf8');
     await c.query(schema.slice(schema.indexOf('CREATE TABLE parapheur'), schema.indexOf('CREATE TABLE parapheur_interim')));
@@ -59,6 +64,10 @@ async function main() {
       assert.equal(paieStatus, 200);
       assert.deepEqual([paie.data.nombre, paie.data.montant], [2, 175000]);
       assert.equal(paie.data.ligne.reference, 'paie-net-2026-11');
+      const [declStatus, decl] = await call(1, 'GET', '/sources/declarations');
+      assert.equal(declStatus, 200);
+      assert.deepEqual(decl.data.lignes.map(l => [l.reference, l.echeance, l.prixUnitaire - l.dejaRegle]),
+        [['cnss-declaration-1', '2026-11-15', 50000], ['dgi-declaration-1', '2026-11-20', 20000]]);
       const lignes = [{ libelle: 'Internet', sens: 'decaissement', echeance: '2026-11-20',
         prixUnitaire: 60100, quantite: 2 }];
       const [code, initial] = await call(1, 'PUT', '', { lignes, soldeOuverture: 300000 });

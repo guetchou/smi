@@ -91,6 +91,37 @@ router.get('/:periode/sources/paie', route(async req => {
   };
 }));
 
+router.get('/:periode/sources/declarations', route(async req => {
+  const periode = periodeValide(req.params.periode);
+  const row = await db.queryOne('SELECT preparateur_id FROM budget_mensuel WHERE periode=?', [periode]);
+  autoriserLecture(row, req.user);
+  const debut = periode + '-01';
+  const [annee, mois] = periode.split('-').map(Number);
+  const fin = new Date(Date.UTC(annee, mois, 1)).toISOString().slice(0, 10);
+  const declarations = await db.query(`
+    SELECT id, 'cnss' AS origine, date_limite, total_du AS du, montant_paye
+    FROM cnss_declarations
+    WHERE date_limite>=? AND date_limite<? AND statut IN ('en_attente','deposee')
+    UNION ALL
+    SELECT id, 'dgi' AS origine, date_limite, total_irpp AS du, montant_paye
+    FROM dgi_declarations
+    WHERE date_limite>=? AND date_limite<? AND statut IN ('en_attente','deposee')
+    ORDER BY date_limite, origine, id
+  `, [debut, fin, debut, fin]);
+  const lignes = declarations.flatMap(d => {
+    const prixUnitaire = Number(d.du);
+    const dejaRegle = Number(d.montant_paye ?? 0);
+    if (!Number.isSafeInteger(prixUnitaire) || !Number.isSafeInteger(dejaRegle) || dejaRegle < 0 || prixUnitaire < 0) {
+      throw error(422, 'Vérifiez les montants de la déclaration ' + d.origine.toUpperCase() + ' n° ' + d.id + '.');
+    }
+    if (prixUnitaire <= dejaRegle) return [];
+    return [{ source: 'paie', reference: d.origine + '-declaration-' + d.id,
+      sens: 'decaissement', libelle: d.origine === 'cnss' ? 'Déclaration CNSS / CAMU' : 'Déclaration DGI / IRPP',
+      echeance: String(d.date_limite).slice(0, 10), quantite: 1, prixUnitaire, dejaRegle }];
+  });
+  return { lignes };
+}));
+
 router.put('/:periode', route(req => db.transaction(async tx => {
   const periode = periodeValide(req.params.periode);
   const { lignes, soldeOuverture = null, revision } = req.body || {};

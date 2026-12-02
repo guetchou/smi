@@ -16413,6 +16413,7 @@ async function chargerBudgetMensuel() {
       <div class="flex flex-wrap gap-2">
         <button type="button" class="btn btn-secondary" onclick="document.getElementById('budget-mensuel-lignes').append(budgetMensuelLigne())">Ajouter une ligne</button>
         <button type="button" class="btn btn-secondary" onclick="reprendrePaieBudgetMensuel()">Reprendre le net de la paie</button>
+        <button type="button" class="btn btn-secondary" onclick="reprendreDeclarationsBudgetMensuel()">Reprendre les déclarations</button>
         <button type="submit" class="btn btn-secondary">Enregistrer le brouillon</button>
         <button type="button" class="btn btn-primary" onclick="enregistrerBudgetMensuel(true)">Transmettre au DG</button>
       </div>
@@ -16437,6 +16438,24 @@ async function reprendrePaieBudgetMensuel() {
     existante.replaceWith(budgetMensuelLigne(ligne));
   } else liste.append(budgetMensuelLigne(ligne));
   showToast('Paie reprise. Vérifiez le montant et renseignez l’échéance.', 'success');
+}
+
+async function reprendreDeclarationsBudgetMensuel() {
+  const periode = document.getElementById('budget-mensuel-periode').value;
+  const liste = document.getElementById('budget-mensuel-lignes');
+  const r = await api(`/budgets/mensuels/${periode}/sources/declarations`, { noCache: true });
+  if (!r?.ok || !liste?.isConnected || document.getElementById('budget-mensuel-periode').value !== periode) return;
+  const imports = new Map(r.data.lignes.map(ligne => [ligne.reference, ligne]));
+  for (const row of liste.querySelectorAll('fieldset')) {
+    const reference = row.querySelector('[name=reference]').value;
+    if (row.querySelector('[name=source]').value !== 'paie' || !/^(cnss|dgi)-declaration-\d+$/.test(reference)) continue;
+    const actuelle = imports.get(reference);
+    if (actuelle) row.replaceWith(budgetMensuelLigne(actuelle));
+    else row.remove();
+    imports.delete(reference);
+  }
+  for (const ligne of imports.values()) liste.append(budgetMensuelLigne(ligne));
+  showToast(r.data.lignes.length ? 'Déclarations du mois actualisées' : 'Aucune déclaration avec un reste dû pour ce mois.', 'info');
 }
 
 async function enregistrerBudgetMensuel(transmettre) {
