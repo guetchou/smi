@@ -382,7 +382,52 @@ router.get('/:id', async (req, res) => {
       ORDER BY a.created_at ASC
     `, [p.id]);
 
-    res.json({ ok: true, data: { ...p, actions, operation_derogation: derogationDossier(req.user, p), operation_cloture_derogatoire: derogationCloture(req.user, p) } });
+    let decaissement = null;
+    if (p.type === 'decaissement' && p.ref_source_table === 'operations') {
+      const operation = await db.queryOne(`
+        SELECT o.id, o.created_at, o.submitted_at, o.validated_at, o.paid_at,
+               o.dec_statut, o.treasury_status, o.accounting_status, c.libelle AS caisse,
+               TRIM(CONCAT(COALESCE(cr.nom,''), ' ', COALESCE(cr.prenom,''))) AS createur,
+               TRIM(CONCAT(COALESCE(sb.nom,''), ' ', COALESCE(sb.prenom,''))) AS soumetteur,
+               TRIM(CONCAT(COALESCE(v.nom,''), ' ', COALESCE(v.prenom,''))) AS valideur,
+               TRIM(CONCAT(COALESCE(py.nom,''), ' ', COALESCE(py.prenom,''))) AS payeur
+        FROM operations o
+        LEFT JOIN positions c ON c.id=o.position_id
+        LEFT JOIN users cr ON cr.id=o.created_by
+        LEFT JOIN users sb ON sb.id=o.submitted_by
+        LEFT JOIN users v ON v.id=o.validated_by
+        LEFT JOIN users py ON py.id=o.paid_by
+        WHERE o.id=? AND o.type_op='decaissement'
+      `, [p.ref_source_id]);
+      if (operation) {
+        const [mouvements, ecritures] = await Promise.all([
+          db.query(`
+            SELECT reference, montant, solde_avant, solde_apres
+            FROM cash_ledger WHERE operation_id=? ORDER BY id
+          `, [operation.id]),
+          db.query(`
+            SELECT e.entry_no, e.journal_code, e.status,
+                   (SELECT SUM(l.debit) FROM accounting_entry_lines l WHERE l.entry_id=e.id) AS debit,
+                   (SELECT SUM(l.credit) FROM accounting_entry_lines l WHERE l.entry_id=e.id) AS credit,
+                   (SELECT a.details FROM audit_logs a
+                    WHERE a.table_name='accounting_entries' AND a.record_id=e.id
+                      AND a.action='cash_disbursement_exported' ORDER BY a.id DESC LIMIT 1) AS export_details
+            FROM accounting_entries e
+            WHERE e.source_module='cash_disbursement' AND e.source_record_id=?
+            ORDER BY e.id
+          `, [operation.id]),
+        ]);
+        decaissement = { ...operation, mouvements, ecritures: ecritures.map(({ export_details, ...entry }) => {
+          let exportInfo = export_details;
+          if (typeof exportInfo === 'string') {
+            try { exportInfo = JSON.parse(exportInfo); } catch { exportInfo = null; }
+          }
+          return { ...entry, dolibarr_reference: exportInfo?.reference, dolibarr_piece: exportInfo?.piece_num };
+        }) };
+      }
+    }
+
+    res.json({ ok: true, data: { ...p, actions, decaissement, operation_derogation: derogationDossier(req.user, p), operation_cloture_derogatoire: derogationCloture(req.user, p) } });
   } catch (e) { httpError(res, e); }
 });
 
