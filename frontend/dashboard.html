@@ -12097,12 +12097,15 @@ function decIdentifiantExploitable(id) {
   return Number.isInteger(n) && n > 0;
 }
 
-async function decAction(id, action) {
+async function decAction(id, action, dossierId = null) {
   if (!decIdentifiantExploitable(id)) { showToast('Décaissement non trouvé', 'error'); return; }
   const labels = { soumettre:'soumis', valider:'validé', payer:'payé' };
   const methods = { soumettre:'PUT', valider:'PUT', payer:'POST' };
   const actionLabels2 = { soumettre:'Soumettre', valider:'Approuver', payer:'Payer' };
-  if (!await showConfirm(`Passer ce décaissement en statut « ${labels[action] || action} » ?`, actionLabels2[action] || 'Confirmer', actionLabels2[action] || 'Confirmer', action === 'payer' ? 'btn-success' : 'btn-primary')) return;
+  const confirmation = action === 'payer'
+    ? 'Confirmez uniquement si le règlement a effectivement été effectué. Cette action enregistre la sortie dans le journal de caisse.'
+    : `Passer ce décaissement en statut « ${labels[action] || action} » ?`;
+  if (!await showConfirm(confirmation, actionLabels2[action] || 'Confirmer', actionLabels2[action] || 'Confirmer', action === 'payer' ? 'btn-success' : 'btn-primary')) return;
   await withLock(`dec-${id}-${action}`, async () => {
     const res = await api(`/operations/${id}/${action}`, { method: methods[action], body: '{}' });
     if (res?.ok) {
@@ -12119,6 +12122,10 @@ async function decAction(id, action) {
         showToast(`Décaissement ${statutLabel}`, 'success');
       }
       if (typeof _activePage !== 'undefined' && _activePage === 'parapheur') {
+        if (dossierId != null) {
+          await Promise.all([openParapheurDetail(dossierId), refreshParapheurFile(), updateParapheurNavBadge()]);
+          return;
+        }
         const drawer = document.getElementById('parapheur-detail-drawer');
         if (drawer && !drawer.classList.contains('hidden')) {
           drawer.classList.add('hidden');
@@ -27395,6 +27402,8 @@ async function openParapheurDetail(id) {
     </div>
     ${parapheurCashDetail(p)}
     ${parapheurCashApprovalBlock(p)}
+    ${p.decaissement?.dec_statut === 'valide' && !p.operation_annulee && canPayDec()
+      ? `<button type="button" class="btn-success" onclick="decAction(${Number(p.decaissement.id)}, 'payer', ${Number(p.id)})">Enregistrer le règlement</button>` : ''}
     <div class="pdd-actions mt-3">${parapheurCancelButton(p)}</div>
     <h4 class="font-semibold text-slate-700 text-sm mb-2 mt-3">Historique des actions</h4>
     <div class="bg-slate-50 rounded-xl p-3">${actionsHtml}</div>`;
