@@ -5,9 +5,10 @@ const router  = express.Router();
 const db      = require('../db');
 const { sendMail } = require('../services/email');
 const { hasRole } = require('./auth');
+const { STATUTS_DECISION, critereApprobation } = require('../services/decaissement-file');
 
 const FINAL_STATUSES = ['approuve', 'rejete'];
-const DG_ACTION_STATUSES = ['transmis_dg', 'delegue', 'en_avis'];
+const DG_ACTION_STATUSES = STATUTS_DECISION;
 const VALID_TYPES = [
   'decaissement', 'paiement_cnss', 'paiement_dgi', 'demande_achat',
   'facture_fournisseur', 'conge', 'avance_salaire', 'revision_salariale',
@@ -158,18 +159,6 @@ async function syncSourceDecision(p, decision, actorId, reason) {
     if (!op) return { skipped: true, reason: 'operation_missing' };
     if (op.dec_statut === 'paye' || op.statut === 'valide') return { skipped: true, reason: 'operation_already_paid_or_validated' };
 
-    if (decision === 'approuve') {
-      await db.execute(`
-        UPDATE operations
-        SET dec_statut='valide',
-            validated_by=?,
-            validated_at=NOW(),
-            updated_at=NOW()
-        WHERE id=? AND type_op='decaissement' AND COALESCE(dec_statut, 'brouillon') IN ('brouillon','soumis','rejete')
-      `, [actorId, p.ref_source_id]);
-      return { synced: true, table: 'operations', id: p.ref_source_id, action: 'dec_statut_valide' };
-    }
-
     if (decision === 'rejete') {
       await db.execute(`
         UPDATE operations
@@ -252,13 +241,16 @@ router.get('/', async (req, res) => {
           p.created_at ASC
       `, []);
     } else {
+      const finance = requireAnyRole(req.user, 'finance');
+      const approbation = critereApprobation(userId);
       rows = await db.query(`
         SELECT p.*
         FROM parapheur p
-      LEFT JOIN operations source_operation ON p.ref_source_table='operations' AND source_operation.id=p.ref_source_id
-        WHERE p.initiateur_id = ? AND COALESCE(source_operation.statut,'') <> 'annule'
+      LEFT JOIN operations o ON p.ref_source_table='operations' AND o.id=p.ref_source_id
+        WHERE (p.initiateur_id = ? ${finance ? `OR (p.type='decaissement' AND o.type_op='decaissement' AND p.statut IN ('transmis_dg','delegue','en_avis') AND ${approbation.sql})` : ''})
+          AND COALESCE(o.statut,'') <> 'annule'
         ORDER BY p.created_at DESC
-      `, [userId]);
+      `, finance ? [userId, ...approbation.params] : [userId]);
     }
 
     res.json({ ok: true, data: rows });
@@ -370,7 +362,9 @@ router.get('/:id', async (req, res) => {
     const canView = p.initiateur_id === req.user.id
       || requireAnyRole(req.user, 'admin', 'dg', 'manager', 'assistante_direction')
       || (p.statut === 'delegue' || p.statut === 'en_avis');
-    if (!canView) return res.status(403).json({ ok: false, error: 'Accès refusé' });
+    const canViewCash = requireAnyRole(req.user, 'finance') && p.type === 'decaissement'
+      && p.ref_source_table === 'operations' && STATUTS_DECISION.includes(p.statut);
+    if (!canView && !canViewCash) return res.status(403).json({ ok: false, error: 'Accès refusé' });
 
     const actions = await db.query(`
       SELECT a.*,
@@ -497,6 +491,10 @@ router.post('/:id/approuver', async (req, res) => {
       return res.status(403).json({ ok: false, error: 'Réservé au DG' });
     }
     const p = await getParapheurOr404(req.params.id, res); if (!p) return;
+    if (p.type === 'decaissement' && p.ref_source_table === 'operations') {
+      return res.status(409).json({ ok: false, code: 'CIRCUIT_DECAISSEMENT',
+        error: 'Utilisez l’action d’approbation du décaissement lié.' });
+    }
     assertNotFinal(p);
     if (!DG_ACTION_STATUSES.includes(p.statut)) return res.status(400).json({ ok: false, error: 'Statut incorrect' });
 

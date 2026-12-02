@@ -11220,21 +11220,6 @@ async function pollPendingBadge() {
   if (!canSubmitDec() && !canApproveDec() && !canPayDec()) return;
   const badge = document.getElementById('badge-ops');
   if (!badge) return;
-  // Priorité : alertes actives ALRT_DEC_SOUMIS depuis le module notif
-  /* Ce comptage-la n'est pas restreint au destinataire (backend/routes/notifs.js) :
-     il ne vaut que pour qui valide ou paie, et ne doit pas servir de compte a qui
-     ne fait que soumettre ses propres brouillons. */
-  if (canApproveDec() || canPayDec()) try {
-    const alertes = await api('/notifs/alertes?type=ALRT_DEC_SOUMIS&statut=actives&limit=200');
-    const count = alertes?.total ?? 0;
-    if (count > 0) {
-      badge.textContent = count;
-      badge.classList.remove('hidden');
-      badge.title = `${count} décaissement${count > 1 ? 's' : ''} en attente de validation`;
-      return;
-    }
-  } catch (_) {}
-  // Fallback : ancienne route si le module notif n'a pas encore d'alertes
   try {
     const data = await api('/operations/decaissements/pending-count');
     if (data?.count > 0) {

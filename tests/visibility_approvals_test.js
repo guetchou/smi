@@ -16,8 +16,9 @@ async function main(){
  const handler=route('backend/routes/parapheur.js',"router.get('/',",{
   requireAnyRole:(user,...roles)=>[user.role,...(user.roles||[])].some(role=>roles.includes(role)),
   httpError:(_res,error)=>{throw error},
+  critereApprobation:require('../backend/services/decaissement-file').critereApprobation,
   db:{query:async(sql,params)=>{
-   assert(sql.includes("COALESCE(source_operation.statut,'') <> 'annule'"));
+   assert(/COALESCE\((source_operation|o)\.statut/.test(sql));
    const visible=documents.filter(p=>!p.operation_annulee);
    if(sql.includes("NOT IN ('approuve','rejete')"))return visible.filter(p=>!['approuve','rejete'].includes(p.statut));
    if(sql.includes("p.statut IN ('transmis_dg'"))return visible.filter(p=>['transmis_dg','en_avis','delegue'].includes(p.statut));
