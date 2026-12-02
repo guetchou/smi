@@ -1,0 +1,80 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const express = require('../backend/node_modules/express');
+const mysql = require('../backend/node_modules/mysql2/promise');
+
+const port = Number(process.env.MYSQL_PORT);
+const dbName = 'budget_mensuel_banc';
+assert.ok(port && port !== 3306, 'Un port MySQL isolé est requis');
+Object.assign(process.env, {
+  DB_DRIVER: 'mysql', MYSQL_HOST: '127.0.0.1', MYSQL_DATABASE: dbName,
+  MYSQL_USER: 'root', MYSQL_PASSWORD: 'budget_recette',
+});
+
+async function main() {
+  const c = await mysql.createConnection({ host: '127.0.0.1', port, user: 'root',
+    password: process.env.MYSQL_PASSWORD, database: dbName, multipleStatements: true });
+  try {
+    await c.query(`
+      CREATE TABLE users (id INT PRIMARY KEY, role VARCHAR(40), actif INT);
+      INSERT INTO users VALUES (1,'assistante_direction',1),(2,'dg',1),(3,'finance',1);
+    `);
+    const schema = fs.readFileSync(require.resolve('../backend/migrations/012_workflow.sql'), 'utf8');
+    await c.query(schema.slice(schema.indexOf('CREATE TABLE parapheur'), schema.indexOf('CREATE TABLE parapheur_interim')));
+    const notifs = fs.readFileSync(require.resolve('../backend/migrations/005_notifications.sql'), 'utf8');
+    await c.query(notifs.slice(notifs.indexOf('CREATE TABLE notif_messages'), notifs.indexOf('CREATE INDEX idx_notifmsg_user_statut')));
+    await c.query(fs.readFileSync(require.resolve('../backend/migrations/061_budget_mensuel.sql'), 'utf8'));
+    const app = express();
+    app.use(express.json());
+    app.use((req, res, next) => {
+      const id = Number(req.headers['x-test-user']);
+      const roles = { 1: 'assistante_direction', 2: 'dg', 3: 'finance' };
+      if (!roles[id]) return res.sendStatus(401);
+      req.user = { id, role: roles[id] };
+      next();
+    });
+    app.use('/api/budgets/mensuels', require('../backend/routes/budgets-mensuels'));
+    const srv = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => srv.once('listening', resolve));
+    try {
+      const base = 'http://127.0.0.1:' + srv.address().port + '/api/budgets/mensuels/2026-11';
+      async function call(user, method, suffix = '', body) {
+        const r = await fetch(base + suffix, { method, headers: {
+          'x-test-user': String(user), 'content-type': 'application/json' },
+          body: body == null ? undefined : JSON.stringify(body) });
+        return [r.status, await r.json()];
+      }
+      const lignes = [{ libelle: 'Internet', sens: 'decaissement', echeance: '2026-11-20',
+        prixUnitaire: 60100, quantite: 2 }];
+      const [code, initial] = await call(1, 'PUT', '', { lignes, soldeOuverture: 300000 });
+      assert.equal(code, 200, JSON.stringify(initial));
+      assert.equal(initial.data.calcul.soldeProjete, 179800);
+      assert.equal((await call(3, 'GET'))[0], 403);
+      const [submitted, submission] = await call(1, 'POST', '/soumettre', { revision: initial.data.revision });
+      assert.equal(submitted, 200, JSON.stringify(submission));
+      assert.equal((await call(1, 'PUT', '', { lignes, revision: initial.data.revision }))[0], 409);
+      const revision = (await call(2, 'GET'))[1].data.revision;
+      assert.equal((await call(2, 'POST', '/decision', { decision: 'en_correction', revision, motif: 'Préciser Internet' }))[0], 200);
+      const correction = (await call(1, 'GET'))[1].data;
+      assert.equal(correction.statut, 'en_correction');
+      const r = (await call(1, 'PUT', '', { lignes, revision: correction.revision }))[1].data;
+      const repeat = (await call(1, 'POST', '/soumettre', { revision: r.revision }))[1].data;
+      assert.equal(repeat.parapheur_id, submission.data.parapheur_id);
+      const relecture = (await call(2, 'GET'))[1].data;
+      assert.equal((await call(2, 'POST', '/decision', { decision: 'approuve', revision: relecture.revision }))[0], 200);
+      const finale = (await call(1, 'GET'))[1].data;
+      assert.equal(finale.statut, 'approuve');
+      assert.equal((await call(1, 'PUT', '', { lignes, revision: finale.revision }))[0], 409);
+      const [[p]] = await c.query('SELECT statut FROM parapheur WHERE id=?', [repeat.parapheur_id]);
+      assert.equal(p.statut, 'approuve');
+      const [a] = await c.query('SELECT action_type FROM parapheur_actions ORDER BY id');
+      assert.deepEqual(a.map(x => x.action_type), ['soumis', 'retour_correction', 'soumis', 'approuve']);
+      const [n] = await c.query('SELECT user_id FROM notif_messages ORDER BY id');
+      assert.deepEqual(n.map(x => x.user_id), [2, 1, 2, 1]);
+      console.log('MySQL : brouillon, protection, retour, nouvelle soumission, approbation et notifications vérifiés.');
+    } finally { await new Promise(resolve => srv.close(resolve)); }
+  } finally { await c.end(); }
+}
+main().then(() => process.exit(0), e => { console.error(e); process.exit(1); });
