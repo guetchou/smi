@@ -42,6 +42,17 @@ async function main() {
         (2,'FF-2','2026-11-21','payee',10000,10000,0);
       INSERT INTO factures_clients VALUES (1,'FC-1','definitive','2026-11-22','emise',200000,50000,150000),
         (2,'FC-2','proforma','2026-11-23','emise',9000,0,9000);
+      CREATE TABLE operations (id INT PRIMARY KEY, libelle VARCHAR(50), type_op VARCHAR(30),
+         statut VARCHAR(20), accounting_status VARCHAR(20));
+      CREATE TABLE cash_ledger (id INT PRIMARY KEY, operation_id INT, montant INT, created_at DATETIME, type_mouvement VARCHAR(20));
+      CREATE TABLE accounting_entries (id INT PRIMARY KEY, source_module VARCHAR(30), source_record_id INT, status VARCHAR(20));
+      CREATE TABLE audit_logs (id INT PRIMARY KEY, table_name VARCHAR(30), record_id INT, action VARCHAR(50), details JSON);
+      INSERT INTO operations VALUES (1,'depense','decaissement','valide','synced'),(2,'recette','encaissement','valide','pending'),
+        (3,'transfert','virement','valide','pending'),(4,'exclu','decaissement','annule','pending');
+      INSERT INTO cash_ledger VALUES (1,1,153500,'2026-11-20','debit'),(2,2,150000,'2026-11-21','credit'),
+        (3,3,10000,'2026-11-24','debit'),(4,3,10000,'2026-11-24','credit'),(5,4,19000,'2026-11-25','debit');
+      INSERT INTO accounting_entries VALUES (1,'cash_disbursement',1,'posted');
+      INSERT INTO audit_logs VALUES (1,'accounting_entries',1,'cash_disbursement_exported',JSON_OBJECT('reference','SMI-DEC-1-1','piece_num',15));
     `);
     const schema = fs.readFileSync(require.resolve('../backend/migrations/012_workflow.sql'), 'utf8');
     await c.query(schema.slice(schema.indexOf('CREATE TABLE parapheur'), schema.indexOf('CREATE TABLE parapheur_interim')));
@@ -80,6 +91,13 @@ async function main() {
       assert.equal(facturesStatus, 200);
       assert.deepEqual(factures.data.lignes.map(l => [l.reference, l.sens, l.prixUnitaire - l.dejaRegle]),
         [['facture-achats-1', 'decaissement', 153500], ['facture-clients-1', 'encaissement', 150000]]);
+      assert.equal((await call(1, 'GET', '/realise'))[0], 403);
+      const [realiseStatus, realise] = await call(2, 'GET', '/realise');
+      assert.equal(realiseStatus, 200);
+      assert.deepEqual([realise.data.encaissements, realise.data.decaissements], [150000,153500]);
+      assert.equal(realise.data.mouvements.length, 2);
+      assert.equal(realise.data.mouvements[0].dolibarr_reference, 'SMI-DEC-1-1');
+      assert.equal(realise.data.mouvements[0].dolibarr_piece, 15);
       const lignes = [{ libelle: 'Internet', sens: 'decaissement', echeance: '2026-11-20',
         prixUnitaire: 60100, quantite: 2 }];
       const [code, initial] = await call(1, 'PUT', '', { lignes, soldeOuverture: 300000 });

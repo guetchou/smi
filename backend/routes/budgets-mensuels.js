@@ -157,6 +157,40 @@ router.get('/:periode/sources/factures', route(async req => {
   return { lignes };
 }));
 
+router.get('/:periode/realise', route(async req => {
+  if (!dirige(req.user)) throw error(403, 'Réservé à la direction.');
+  const periode = periodeValide(req.params.periode);
+  const debut = periode + '-01';
+  const [annee, mois] = periode.split('-').map(Number);
+  const fin = new Date(Date.UTC(annee, mois, 1)).toISOString().slice(0, 10);
+  const lignes = await db.query(`
+    SELECT o.id, o.libelle, o.type_op, l.montant, l.created_at,
+           o.accounting_status,
+           (SELECT a.details
+            FROM accounting_entries e
+            JOIN audit_logs a ON a.table_name='accounting_entries' AND a.record_id=e.id
+              AND a.action='cash_disbursement_exported'
+            WHERE e.source_module='cash_disbursement' AND e.source_record_id=o.id
+              AND e.status='posted' AND o.accounting_status='synced'
+            ORDER BY a.id DESC LIMIT 1) AS confirmation
+    FROM cash_ledger l JOIN operations o ON o.id=l.operation_id
+    WHERE l.created_at>=? AND l.created_at<? AND o.statut='valide'
+      AND ((o.type_op='encaissement' AND l.type_mouvement='credit')
+        OR (o.type_op='decaissement' AND l.type_mouvement='debit'))
+    ORDER BY l.created_at, l.id
+  `, [debut, fin]);
+  const totaux = { encaissement: 0, decaissement: 0 };
+  const mouvements = lignes.map(({ confirmation, ...m }) => {
+    totaux[m.type_op] += Number(m.montant);
+    let piece = confirmation;
+    if (typeof piece === 'string') {
+      try { piece = JSON.parse(piece); } catch { piece = null; }
+    }
+    return { ...m, dolibarr_reference: piece?.reference || null, dolibarr_piece: piece?.piece_num || null };
+  });
+  return { encaissements: totaux.encaissement, decaissements: totaux.decaissement, mouvements };
+}));
+
 router.put('/:periode', route(req => db.transaction(async tx => {
   const periode = periodeValide(req.params.periode);
   const { lignes, soldeOuverture = null, revision } = req.body || {};

@@ -25,6 +25,7 @@ async function main() {
     };
     let dossier = null;
     await page.exposeFunction('budgetApi', async (url, options = {}) => {
+      if (url.endsWith("/realise")) return { ok: true, data: { encaissements: 0, decaissements: 0, mouvements: [] } };
       const value = JSON.parse(options.body || '{}');
       if (options.method === 'PUT') {
         dossier = { id: 1, preparateur_id: 1, statut: 'brouillon', revision: 1,

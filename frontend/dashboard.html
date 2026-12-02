@@ -27556,6 +27556,8 @@ async function budgetDetailParapheur(p) {
   const d = (await api(`/budgets/mensuels/${periode}`, { noCache: true }))?.data;
   if (!d || Number(d.parapheur_id) !== Number(p.id)) return '<p>Prévision indisponible.</p>';
   const { encaissements, decaissements, soldeProjete, lignes } = d.calcul;
+  const realise = hasRole('admin', 'dg')
+    ? (await api(`/budgets/mensuels/${periode}/realise`, { noCache: true }))?.data : null;
   const args = `'${periode}', ${Number(d.revision)}`;
   return `<section class="pdd-facts mb-4">
     <h4 class="font-semibold mb-2">Prévision de trésorerie</h4>
@@ -27567,6 +27569,15 @@ async function budgetDetailParapheur(p) {
     <ol class="my-3">${lignes.map(l => `<li class="py-2 border-b border-slate-100">
       <strong>${esc(l.libelle)}</strong><br>${esc(l.echeance)} · ${esc(l.sens)} · ${fmt(l.montantPrevu)}
     </li>`).join('')}</ol>
+    ${realise ? `<details class="my-3">
+      <summary>Trésorerie réalisée et pièces Dolibarr du mois</summary>
+      <p>Entrées ${fmt(realise.encaissements)} · Sorties ${fmt(realise.decaissements)}</p>
+      <p>Écart des sorties (réalisé − prévu) ${fmt(realise.decaissements - decaissements)}</p>
+      <ul>${realise.mouvements.map(m => `<li class="py-2">
+        ${esc(m.libelle)} · ${fmt(m.montant)} · ${esc(String(m.created_at).slice(0, 10))}
+        ${m.dolibarr_reference ? ' · Dolibarr ' + esc(m.dolibarr_reference) + ' · pièce ' + esc(String(m.dolibarr_piece)) : ''}
+      </li>`).join('')}</ul>
+    </details>` : ''}
     ${d.statut === 'soumis' && hasRole('admin', 'dg') ? `<div class="flex flex-wrap gap-2">
       <button type="button" class="btn btn-primary" onclick="budgetDecisionParapheur(${args}, 'approuve', ${Number(p.id)})">Approuver la prévision</button>
       <button type="button" class="btn btn-secondary" onclick="budgetDecisionParapheur(${args}, 'en_correction', ${Number(p.id)})">Demander une correction</button>
