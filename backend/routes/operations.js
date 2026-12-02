@@ -19,7 +19,7 @@ const {
   capaciteDe, approbationsDe, enregistrerApprobation, evaluer,
   niveauPourMontant, aDejaApprouve,
 } = require('../services/approbations');
-const { criteresFileActionnable, criteresFileComplete } = require('../services/decaissement-file');
+const { STATUTS_DECISION, critereApprobation, criteresFileActionnable, criteresFileComplete } = require('../services/decaissement-file');
 const { creerEntreeParapheur } = require('../services/parapheur');
 const { attemptAutomaticAccountingForOperation } = require('../services/accounting');
 const { buildOperationView } = require('../services/finance-operations');
@@ -1411,7 +1411,7 @@ router.get('/decaissements/pending-count', async (req, res) => {
     FROM operations o
     ${countWhere}
   `, countParams);
-  const statuts = criteres.params.filter(v => typeof v === 'string');
+  const statuts = criteres.params.filter(v => ['brouillon', 'soumis', 'valide'].includes(v));
   res.json({ count: row.nb, statuses: statuts });
 });
 
@@ -1423,7 +1423,7 @@ router.get('/decaissements/pending', async (req, res) => {
   // Les trois droits s'additionnent : ses propres brouillons, plus ce qu'il
   // approuve, plus ce qu'il paie. Voir backend/services/decaissement-file.js.
   const criteres = approvalOnly
-    ? { sql: "(o.dec_statut = 'soumis' AND o.statut <> 'annule' AND COALESCE(o.created_by, 0) <> ? AND COALESCE(o.submitted_by, 0) <> ?)", params: [req.user.id, req.user.id] }
+    ? critereApprobation(req.user.id)
     : actionableOnly
     ? criteresFileActionnable({
         peutEcrire: await canWrite(req.user),
@@ -1618,7 +1618,10 @@ router.put('/:id/resoumettre', async (req, res) => {
     return res.status(403).json({ error: 'Seul l\'initiateur ou un admin peut resoumettre' });
   }
 
-  await db.execute(`
+  const resoumis = await db.transaction(async tx => {
+    const current = await tx.queryOne('SELECT dec_statut, statut FROM operations WHERE id=? FOR UPDATE', [op.id]);
+    if (current?.dec_statut !== 'rejete' || current.statut === 'annule') return false;
+    await tx.execute(`
     UPDATE operations SET
       dec_statut    = 'soumis',
       submitted_by  = ?,
@@ -1627,8 +1630,30 @@ router.put('/:id/resoumettre', async (req, res) => {
       rejete_par    = NULL,
       rejete_at     = NULL,
       updated_at    = NOW()
-    WHERE id = ?
+    WHERE id = ? AND dec_statut='rejete' AND statut<>'annule'
   `, [req.user.id, op.id]);
+    await tx.execute(`
+      UPDATE parapheur SET statut='rejete', updated_at=NOW()
+      WHERE ref_source_table='operations' AND ref_source_id=? AND statut NOT IN ('approuve','rejete')
+    `, [op.id]);
+    const transmis = ([req.user.role, ...(Array.isArray(req.user.roles) ? req.user.roles : [])].includes('assistante_direction'));
+    const dossier = await tx.execute(`
+      INSERT INTO parapheur (type, titre, statut, priorite, initiateur_id, montant,
+        ref_source_table, ref_source_id, transmis_par_id, transmis_par_role)
+      VALUES ('decaissement', ?, ?, 'normal', ?, ?, 'operations', ?, ?, ?)
+    `, [`Décaissement — ${op.libelle}`, transmis ? 'transmis_dg' : 'en_attente_assistante',
+      req.user.id, op.montant, op.id, transmis ? req.user.id : null, transmis ? 'titulaire' : null]);
+    await tx.execute(`
+      INSERT INTO parapheur_actions (parapheur_id, acteur_id, acteur_role, action_type, is_interim)
+      VALUES (?, ?, ?, 'soumis', 0)
+    `, [dossier.insertId, req.user.id, req.user.role]);
+    if (transmis) await tx.execute(`
+      INSERT INTO parapheur_actions (parapheur_id, acteur_id, acteur_role, action_type, is_interim)
+      VALUES (?, ?, 'assistante_direction', 'transmis_dg', 0)
+    `, [dossier.insertId, req.user.id]);
+    return true;
+  });
+  if (!resoumis) return res.status(409).json({ error: 'Ce décaissement a déjà changé de statut' });
   await auditDec(op.id, 'dec_resoumis', { libelle: op.libelle, montant: op.montant }, req.user.id);
 
   res.json({ ok: true, dec_statut: 'soumis' });
@@ -1652,6 +1677,23 @@ router.put('/:id/valider', async (req, res) => {
   let issue;
   try {
     issue = await db.transaction(async (tx) => {
+      const current = await tx.queryOne(
+        'SELECT statut, dec_statut, created_by, submitted_by FROM operations WHERE id=? FOR UPDATE', [op.id],
+      );
+      if (!current || current.statut === 'annule' || current.dec_statut !== 'soumis') {
+        return { refus: { statut: 409, code: 'DECAISSEMENT_NON_SOUMIS', error: 'Ce décaissement ne peut plus être approuvé' } };
+      }
+      if ([current.created_by, current.submitted_by].some(id => Number(id) === Number(req.user.id))) {
+        return { refus: { statut: 403, code: 'AUTO_APPROBATION_INTERDITE', error: 'Le créateur ou le soumetteur ne peut pas approuver sa demande' } };
+      }
+      const dossier = await tx.queryOne(
+        "SELECT id, statut FROM parapheur WHERE ref_source_table='operations' AND ref_source_id=? ORDER BY id DESC LIMIT 1 FOR UPDATE",
+        [op.id],
+      );
+      if (!dossier || !STATUTS_DECISION.includes(dossier.statut)) {
+        return { refus: { statut: 409, code: 'DOSSIER_NON_TRANSMIS', error: 'Le dossier doit être transmis avant approbation' } };
+      }
+
       const portees = await approbationsDe(op.id, tx);
 
       if (aDejaApprouve(portees, req.user)) {
@@ -1675,6 +1717,7 @@ router.put('/:id/valider', async (req, res) => {
         `UPDATE operations SET dec_statut='valide', validated_by=?, validated_at=NOW(), updated_at=NOW() WHERE id=?`,
         [req.user.id, op.id],
       );
+      await tx.execute("UPDATE parapheur SET statut='approuve', updated_at=NOW() WHERE id=?", [dossier.id]);
       return { capacite, etat, validee: true };
     });
   } catch (error) {

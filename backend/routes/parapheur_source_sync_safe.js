@@ -314,6 +314,11 @@ async function decide(req, res, decision) {
 
     const result = await db.transaction(async (tx) => {
       const p = await getParapheur(tx, req.params.id, { forUpdate: true });
+      if (decision === 'approuve' && p?.type === 'decaissement' && p.ref_source_table === 'operations') {
+        const error = new Error('Utilisez l’action d’approbation du décaissement lié.');
+        error.status = 409;
+        throw error;
+      }
       assertDecisionAllowed(p);
       const sync = await syncSource(tx, p, decision, req.user.id, motif);
       if (isBlockingSourceSync(sync, decision, p)) throw buildSourceSyncError(sync, p, decision);

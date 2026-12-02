@@ -33,6 +33,19 @@ const VALIDE = 'valide';
    annoncait 667 decaissements « en attente » pour 37 149 361 XAF alors que le
    parcours en comptait zero. Voir tests/bilan_decaissements_attente_test.js. */
 
+const STATUTS_DECISION = ['transmis_dg', 'delegue', 'en_avis'];
+
+function critereApprobation(utilisateurId) {
+  return {
+    sql: `(o.dec_statut IN (?) AND COALESCE(o.created_by, 0) <> ? AND COALESCE(o.submitted_by, 0) <> ?
+      AND EXISTS (SELECT 1 FROM parapheur p
+        WHERE p.id = (SELECT MAX(d.id) FROM parapheur d WHERE d.ref_source_table='operations' AND d.ref_source_id=o.id)
+          AND p.statut IN (?, ?, ?)
+          AND NOT EXISTS (SELECT 1 FROM parapheur_actions a WHERE a.parapheur_id=p.id AND a.action_type='approuve' AND a.acteur_id=?)))`,
+    params: [SOUMIS, utilisateurId, utilisateurId, ...STATUTS_DECISION, utilisateurId],
+  };
+}
+
 /**
  * Les critères de la file « actionable » : ce sur quoi ce compte peut agir.
  *
@@ -49,8 +62,9 @@ function criteresFileActionnable({ peutEcrire, peutApprouver, peutPayer, utilisa
     params.push(BROUILLON, utilisateurId);
   }
   if (peutApprouver) {
-    morceaux.push('(o.dec_statut IN (?))');
-    params.push(SOUMIS);
+    const critere = critereApprobation(utilisateurId);
+    morceaux.push(critere.sql);
+    params.push(...critere.params);
   }
   if (peutPayer) {
     morceaux.push('(o.dec_statut IN (?))');
@@ -66,4 +80,4 @@ function criteresFileComplete() {
   return { sql: '(o.dec_statut IN (?, ?, ?))', params: [BROUILLON, SOUMIS, VALIDE] };
 }
 
-module.exports = { criteresFileActionnable, criteresFileComplete, BROUILLON, SOUMIS, VALIDE };
+module.exports = { STATUTS_DECISION, critereApprobation, criteresFileActionnable, criteresFileComplete, BROUILLON, SOUMIS, VALIDE };

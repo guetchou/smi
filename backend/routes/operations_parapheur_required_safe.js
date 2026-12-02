@@ -470,7 +470,7 @@ router.put('/:id/soumettre', async (req, res, next) => {
         type: 'decaissement',
         titre: `Décaissement — ${op.libelle} (${fmt(op.montant)} XAF)`,
         initiateur_id: req.user.id,
-        transmis_par_id: hasRole(req.user, 'assistante_direction') ? req.user.id : null,
+        transmis_par_id: ([req.user.role, ...(Array.isArray(req.user.roles) ? req.user.roles : [])].includes('assistante_direction')) ? req.user.id : null,
         montant: op.montant,
         ref_source_table: 'operations',
         ref_source_id: op.id,

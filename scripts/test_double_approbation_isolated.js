@@ -123,6 +123,10 @@ function seedDatabase() {
     return id;
   };
 
+  jetons.ADMIN = signerHS256(
+    { id: Number(admin.id), email: 'admin@topcenter.cg', role: 'admin', roles: ['admin'], jti: 'e2e-approb-admin' },
+    env.JWT_SECRET,
+  );
   ids.finance1 = creerCompte('FINANCEA', 'finance');
   ids.finance2 = creerCompte('FINANCEB', 'finance');
   ids.dg = creerCompte('DG', 'dg');
@@ -159,6 +163,12 @@ function seedDatabase() {
   ids.opPetite = creerDecaissement(petit);
   ids.opMoyenne = creerDecaissement(moyen);
   ids.opDeuxFinances = creerDecaissement(moyen);
+  ids.opAncienne = creerDecaissement(moyen);
+  ids.opRejetee = creerDecaissement(moyen);
+  db.prepare("UPDATE parapheur SET statut='en_attente_assistante' WHERE ref_source_table='operations' AND ref_source_id=?").run(ids.opAncienne);
+  db.prepare("UPDATE operations SET dec_statut='rejete' WHERE id=?").run(ids.opRejetee);
+  db.prepare("UPDATE parapheur SET statut='rejete' WHERE ref_source_table='operations' AND ref_source_id=?").run(ids.opRejetee);
+
 
   db.close();
   console.log(
@@ -189,6 +199,14 @@ async function approuver(compte, operationId) {
   return { statut: response.status, corps };
 }
 
+async function lire(compte, chemin) {
+  const response = await fetch(`${baseURL}/api/${chemin}`, {
+    headers: { Authorization: `Bearer ${jetons[compte]}` },
+  });
+  if (!response.ok) throw new Error(`${chemin}: HTTP ${response.status}`);
+  return response.json();
+}
+
 const echecs = [];
 function verifier(condition, message) {
   if (!condition) echecs.push(message);
@@ -204,6 +222,34 @@ async function mesurer() {
     `sous le seuil finance, une approbation doit suffire — reçu ${petite.statut} / ${petite.corps?.dec_statut}`,
   );
 
+  const ancienne = await approuver('FINANCEA', ids.opAncienne);
+  verifier(ancienne.statut === 409 && ancienne.corps?.code === 'DOSSIER_NON_TRANSMIS',
+    'Un ancien dossier en attente de transmission doit rester inéligible');
+
+  const resoumission = await fetch(`${baseURL}/api/operations/${ids.opRejetee}/resoumettre`, {
+    method: 'PUT', headers: { Authorization: `Bearer ${jetons.ADMIN}`, 'Content-Type': 'application/json' }, body: '{}',
+  });
+  verifier(resoumission.ok, `La resoumission doit réussir — reçu ${resoumission.status}`);
+  const dbResoumission = ouvrirBase();
+  const dossiers = dbResoumission.prepare("SELECT id,statut FROM parapheur WHERE ref_source_table='operations' AND ref_source_id=? ORDER BY id").all(ids.opRejetee);
+  dbResoumission.close();
+  verifier(dossiers.length === 2 && dossiers[0].statut === 'rejete' && dossiers[1].statut === 'en_attente_assistante',
+    'La resoumission doit préserver le rejet et ouvrir un dossier à transmettre');
+
+  const fileFinance = await lire('FINANCEA', 'parapheur');
+  const fileCaisse = await lire('FINANCEA', 'operations/decaissements/pending?scope=approval');
+  verifier(fileFinance.data.some(p => Number(p.ref_source_id) === ids.opMoyenne),
+    'Finance doit voir le dossier transmis dans le Parapheur');
+  verifier(!fileCaisse.some(o => Number(o.id) === ids.opAncienne || Number(o.id) === ids.opRejetee),
+    'Un dossier non transmis ne doit pas apparaître dans la file d’approbation');
+  const dossierMoyenne = fileFinance.data.find(p => Number(p.ref_source_id) === ids.opMoyenne);
+  const actionGenerique = await fetch(`${baseURL}/api/parapheur/${dossierMoyenne?.id}/approuver`, {
+    method: 'POST', headers: { Authorization: `Bearer ${jetons.DG}`, 'Content-Type': 'application/json' }, body: '{}',
+  });
+  verifier(actionGenerique.status === 409, 'Le bouton générique du Parapheur doit refuser la validation liée');
+  verifier(fileCaisse.some(o => Number(o.id) === ids.opMoyenne),
+    'Finance doit voir le même dossier dans sa file caisse');
+
   /* Bande intermédiaire : la première approbation ne conclut pas. */
   const premiere = await approuver('FINANCEA', ids.opMoyenne);
   console.log(`[mesure] moyenne, 1re approbation (finance) → ${premiere.statut} · ${premiere.corps?.dec_statut} · ${premiere.corps?.approbations} approbation(s)`);
@@ -211,6 +257,13 @@ async function mesurer() {
     premiere.statut === 200 && premiere.corps?.dec_statut !== 'valide',
     `dans la bande intermédiaire, une seule approbation ne doit pas valider — reçu ${premiere.corps?.dec_statut}`,
   );
+
+  const resteFinance = await lire('FINANCEA', 'operations/decaissements/pending?scope=approval');
+  const resteDG = await lire('DG', 'operations/decaissements/pending?scope=approval');
+  verifier(!resteFinance.some(o => Number(o.id) === ids.opMoyenne),
+    'Le premier signataire ne doit plus voir cette action');
+  verifier(resteDG.some(o => Number(o.id) === ids.opMoyenne),
+    'Le DG doit encore voir la seconde décision à prendre');
 
   /* Le même approbateur ne peut pas se donner le second avis. */
   const repetee = await approuver('FINANCEA', ids.opMoyenne);
@@ -240,8 +293,9 @@ async function mesurer() {
   /* La trace : c'est l'objet du chantier, et le statut seul ne la prouve pas. */
   const db = ouvrirBase();
   const dossier = db.prepare(
-    "SELECT id FROM parapheur WHERE ref_source_table='operations' AND ref_source_id = ?",
+    "SELECT id, statut FROM parapheur WHERE ref_source_table='operations' AND ref_source_id = ?",
   ).get(ids.opMoyenne);
+  verifier(dossier?.statut === 'approuve', 'Le dossier doit refléter la décision finale');
   const actions = dossier
     ? db.prepare(
       "SELECT acteur_id, acteur_role FROM parapheur_actions WHERE parapheur_id = ? AND action_type = 'approuve' ORDER BY id",
