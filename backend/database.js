@@ -3911,6 +3911,7 @@ function migratePeriodesPaieEtRH() {
   addColumnIfMissing('operations', 'source_document_id',    'INTEGER');
   addColumnIfMissing('operations', 'reversed_operation_id', 'INTEGER');
   addColumnIfMissing('operations', 'reversal_reason',       'TEXT');
+  addColumnIfMissing('operations', 'sortie_physique_le', 'TEXT');
 
   // ── Module Pointeuse ─────────────────────────────────────────────────────────
   db.exec(`
