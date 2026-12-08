@@ -4348,6 +4348,10 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
     </div>
 
     <div id="page-operations" class="fade-in hidden">
+      <p class="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-slate-800">
+        <strong>Solde enregistré dans SMI.</strong> Une sortie physique saisie en brouillon ou encore en attente de règlement n’est pas déduite.
+        Vérifiez le comptage de caisse et régularisez les sorties déjà effectuées avant d’utiliser ce solde.
+      </p>
       <section class="ops-hero-grid mb-4">
         <!-- Le titre et le sous-titre de l'écran ne sont pas répétés ici : la
              barre de titre les porte déjà, comme sur tous les autres écrans. -->
@@ -5151,6 +5155,10 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
       </div>
     </div>
     <div id="page-journal" class="fade-in hidden">
+      <p class="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-slate-800">
+        <strong>Solde enregistré dans SMI.</strong> Une sortie physique saisie en brouillon ou encore en attente de règlement n’est pas déduite.
+        Vérifiez le comptage de caisse et régularisez les sorties déjà effectuées avant d’utiliser ce solde.
+      </p>
       <section class="jnl-hero-grid mb-4">
         <div class="card p-4 rounded-2xl flex flex-col justify-between">
           <div>
@@ -5586,7 +5594,7 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
         </select><button onclick="loadBilan()" class="btn btn-primary">Actualiser</button><button onclick="exportBilanCSV()" class="btn btn-secondary">Exporter CSV</button><button id="bilan-latest-button" onclick="showLatestBilan()" class="hidden btn btn-secondary btn-xs"></button></div></header>
       <div class="bf-tabs" role="tablist" aria-label="Rubriques du bilan"><button id="bf-tab-overview" type="button" role="tab" aria-selected="true" aria-controls="bf-panel-overview" onclick="setBilanTab('overview')">Vue d’ensemble</button><button id="bf-tab-treasury" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="bf-panel-treasury" onclick="setBilanTab('treasury')">Trésorerie</button><button id="bf-tab-rh" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="bf-panel-rh" onclick="setBilanTab('rh')">Personnel et salaires</button><button id="bf-tab-achats" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="bf-panel-achats" onclick="setBilanTab('achats')">Achats</button></div>
       <div class="bf-main-grid">
-        <div class="bf-main-column"><section class="bf-card bf-balance" aria-labelledby="bf-balance-title"><div class="bf-balance-head"><div><h3 id="bf-balance-title">Trésorerie disponible</h3><p id="bilan-treso" class="text-3xl font-bold">—</p><p class="bf-muted">Solde actuel de l’ensemble des comptes</p></div></div><div id="bilan-positions" class="bf-positions" aria-label="Soldes par position"></div></section>
+        <div class="bf-main-column"><section class="bf-card bf-balance" aria-labelledby="bf-balance-title"><div class="bf-balance-head"><div><h3 id="bf-balance-title">Trésorerie enregistrée</h3><p id="bilan-treso" class="text-3xl font-bold">—</p><p class="bf-muted">Solde SMI des comptes. Les sorties physiques en attente de règlement restent à rapprocher.</p></div></div><div id="bilan-positions" class="bf-positions" aria-label="Soldes par position"></div></section>
         <div class="bf-kpis" data-famille="1"><section class="bf-card"><h3>Encaissements du mois</h3><p id="bilan-enc" class="text-2xl font-bold">—</p><p id="bilan-enc-var" class="bf-muted"></p></section><section class="bf-card"><h3>Décaissements du mois</h3><p id="bilan-dec" class="text-2xl font-bold">—</p><p id="bilan-dec-var" class="bf-muted"></p></section><section class="bf-card"><h3>Solde net du mois</h3><p id="bilan-net" class="text-2xl font-bold">—</p><p class="bf-muted">Encaissements − décaissements</p></section></div></div>
         <aside class="bf-card bf-tasks"><h3 class="bf-section-title">À traiter</h3><p id="bilan-dec-attente" class="bf-pending"></p><button onclick="openDecaissements()" class="btn btn-primary">Décaissements</button><details id="bilan-alertes-bloc" class="bf-alert-details"><summary><span id="bilan-alertes-count">—</span></summary><p id="bilan-alertes-sub" class="bf-muted" hidden></p><div id="bilan-alertes-banner" class="hidden"><p id="bilan-alertes-text" class="text-sm text-red-700 font-medium"></p></div><div id="bilan-alertes-liste"></div></details><details class="bf-approval-details"><summary>Demandes à valider</summary>      <!-- Bandeau DG : Révisions en attente -->
       <div id="dg-revisions-banner" class="hidden mb-4 rounded-xl border border-rose-200 bg-rose-50 p-4">
@@ -11198,8 +11206,8 @@ async function loadOpsPositions() {
   const data = await api('/operations/positions').catch(() => null);
   const positions = data?.positions || (Array.isArray(data) ? data : []);
   el.innerHTML = positions.map(p => {
-    const solde = Number(p.solde) || 0;
-    return `<div class="ops-position"><span class="truncate">${_esc(p.libelle || p.code || '')}</span><b class="${solde < 0 ? 'text-rose-600' : 'text-slate-900'}">${fmt(solde)}</b></div>`;
+    const solde = Number(p.solde_disponible ?? p.solde) || 0;
+    return `<div class="ops-position"><span class="sr-only">Disponible après sorties déclarées</span><span class="truncate">${_esc(p.libelle || p.code || '')}</span><b class="${solde < 0 ? 'text-rose-600' : 'text-slate-900'}">${fmt(solde)}</b>${p.sorties_a_regulariser ? `<small>Dont ${fmt(p.sorties_a_regulariser)} à régulariser · solde enregistré ${fmt(p.solde)}</small>` : ''}</div>`;
   }).join('');
 }
 
@@ -12053,6 +12061,13 @@ async function loadPendingDec() {
   tbody.innerHTML = rows.map(o => {
     const statut = o.dec_statut || 'brouillon';
     const badge  = `<span class="badge ${DEC_STATUT_CLASS[statut] || ''}">${DEC_STATUT_LABELS[statut] || statut}</span>`;
+    const statutTresorerie = o.sortie_physique_le
+      ? '<div class="text-amber-700">Sortie physique à régulariser</div>'
+      : ['brouillon', 'soumis', 'valide'].includes(statut)
+      ? '<div class="text-slate-500">Sortie non déduite du solde SMI</div>' : '';
+    const btnSortie = !o.sortie_physique_le && ['brouillon', 'soumis', 'valide'].includes(statut) &&
+      (consultationAdmin || (canSubmitDec() && Number(o.created_by) === Number(currentUser?.id)))
+      ? `<button type="button" class="btn btn-secondary text-xs" onclick="declarerSortiePhysique(${Number(o.id)},${Number(o.montant)})">Déclarer la sortie physique</button>` : '';
     const btnSoumettre = statut === 'brouillon' && canSubmitDec() && Number(o.created_by) === Number(currentUser?.id)
       ? `<button onclick="decAction(${o.id},'soumettre')" class="btn btn-soumettre text-xs">Soumettre</button>` : '';
     const btnValider = statut === 'soumis' && canApproveDec() && decValidableParMoi(o)
@@ -12076,9 +12091,9 @@ async function loadPendingDec() {
       <td class="px-4 py-2.5 text-slate-700">${esc(o.tiers || o.employe_nom || '—')}</td>
       <td class="px-4 py-2.5">${o.categorie_nom ? `<span class="tag text-xs" style="background:${o.cat_couleur}22;color:${o.cat_couleur}">${esc(o.categorie_nom)}</span>` : '—'}</td>
       <td class="px-4 py-2.5 text-right font-mono text-rose-400 font-semibold">-${fmt(o.montant)}</td>
-      <td class="px-4 py-2.5 text-center">${badge}</td>
+      <td class="px-4 py-2.5 text-center">${badge}${statutTresorerie}</td>
       <td class="px-4 py-2.5">
-        <div class="flex items-center gap-1 justify-center flex-wrap">${btnSoumettre}${btnValider}${btnRejeter}${btnResoumettre}${btnPayer}${btnAnnuler}</div>
+        <div class="flex items-center gap-1 justify-center flex-wrap">${btnSortie}${btnSoumettre}${btnValider}${btnRejeter}${btnResoumettre}${btnPayer}${btnAnnuler}</div>
       </td>
     </tr>`;
   }).join('');
@@ -12095,6 +12110,18 @@ async function loadPendingDec() {
 function decIdentifiantExploitable(id) {
   const n = Number(id);
   return Number.isInteger(n) && n > 0;
+}
+
+async function declarerSortiePhysique(id, montant) {
+  const date = await showPrompt(`Confirmez la date réelle de la sortie de ${fmt(montant)} (AAAA-MM-JJ).`, 'AAAA-MM-JJ',
+    'Déclarer la sortie physique', 'Confirmer la déclaration');
+  if (!date?.trim()) return;
+  const r = await api(`/operations/${id}/sortie-physique`, { method:'PUT',
+    body:JSON.stringify({ date:date.trim(), montant }) });
+  if (r?.ok) {
+    showToast('Sortie déclarée. Disponible ajusté et direction avertie.', 'success');
+    await Promise.all([loadPendingDec(), loadOpsPositions()]);
+  }
 }
 
 async function decAction(id, action, dossierId = null) {

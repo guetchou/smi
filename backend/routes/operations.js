@@ -506,7 +506,11 @@ router.get('/positions', async (req, res) => {
             WHEN o.type_op = 'virement'     AND o.position_source_id = p.id THEN -o.montant
             ELSE 0
           END
-        ), 0) AS solde
+        ), 0) AS solde,
+        (SELECT COALESCE(SUM(s.montant), 0) FROM operations s
+         WHERE s.position_id=p.id AND s.type_op='decaissement' AND s.sortie_physique_le IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM cash_ledger l WHERE l.operation_id=s.id AND l.type_mouvement='debit')
+        ) AS sorties_a_regulariser
       FROM positions p
       LEFT JOIN operations o
         ON (o.position_id = p.id OR o.position_source_id = p.id)
@@ -539,6 +543,7 @@ router.get('/positions', async (req, res) => {
 
   const soldeMap = new Map(soldesRows.map(r => [r.id, safe(r.solde)]));
   const fluxMap  = new Map(fluxRows.map(r => [r.id, { enc: safe(r.enc), dec: safe(r.decaissements) }]));
+  const sorties = new Map(soldesRows.map(r => [r.id, safe(r.sorties_a_regulariser)]));
   const visiblePositions = allowedIds === null
     ? positions
     : positions.filter(pos => allowedIds.includes(Number(pos.id)));
@@ -546,6 +551,8 @@ router.get('/positions', async (req, res) => {
   res.json(visiblePositions.map(pos => ({
     ...pos,
     solde:               soldeMap.get(pos.id) ?? 0,
+    sorties_a_regulariser: sorties.get(pos.id) ?? 0,
+    solde_disponible: (soldeMap.get(pos.id) ?? 0) - (sorties.get(pos.id) ?? 0),
     encaissement_today:  fluxMap.get(pos.id)?.enc ?? 0,
     decaissement_today:  fluxMap.get(pos.id)?.dec ?? 0,
   })));
@@ -873,6 +880,10 @@ router.put('/:id', async (req, res) => {
     ref_externe, piece_justificative, type_piece, decharge_signee,
     beneficiaire_type, employe_id
   } = normalizeOperationInput(req.body, op);
+  if (op.sortie_physique_le && (Number(montant) !== Number(op.montant) ||
+      Number(position_id) !== Number(op.position_id) || type_op !== op.type_op)) {
+    return res.status(409).json({ error: 'Montant et caisse figés après déclaration de la sortie physique.' });
+  }
   if (!date || !libelle) return res.status(400).json({ error: 'Date et libellé requis' });
   if (!montant || Number(montant) <= 0) return res.status(400).json({ error: 'Montant doit être > 0' });
   if (!position_id) return res.status(400).json({ error: 'Position requise (Caisse/Banque)' });
@@ -956,6 +967,9 @@ router.delete('/:id', async (req, res) => {
   }
   const opD = await db.queryOne("SELECT * FROM operations WHERE id = ?", [req.params.id]);
   if (opD && !await requireOperationCashboxAccess(req.user, opD, res, { write: true })) return;
+  if (opD?.sortie_physique_le && opD.dec_statut !== 'paye') {
+    return res.status(409).json({ error: 'Une sortie physique déclarée doit être régularisée avant annulation.' });
+  }
   const postedEntry = await hasPostedAccountingEntry(req.params.id);
   if (postedEntry) {
     return res.status(409).json({
@@ -1483,6 +1497,42 @@ router.get('/decaissements/pending', async (req, res) => {
 });
 
 // ─── PUT /:id/soumettre — brouillon → soumis ─────────────────────────────────
+router.put('/:id/sortie-physique', async (req, res, next) => {
+  try {
+    const op = await getDecOrFail(req.params.id, res, req.user, { write: true });
+    if (!op) return;
+    if (!await canWrite(req.user) || (!hasRole(req.user, 'admin', 'dg') && Number(op.created_by) !== Number(req.user.id))) {
+      return res.status(403).json({ error: 'Réservé à l’auteur habilité ou à la direction.' });
+    }
+    const date = String(req.body?.date || '');
+    const jour = new Date(date + 'T00:00:00Z');
+    const aujourdHui = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Brazzaville' }).format(new Date());
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(jour.getTime()) || jour.toISOString().slice(0, 10) !== date || date > aujourdHui) {
+      return res.status(400).json({ error: 'Indiquez la date réelle de la sortie, au plus tard aujourd’hui.' });
+    }
+    const result = await db.transaction(async tx => {
+      const courant = await tx.queryOne('SELECT * FROM operations WHERE id=? FOR UPDATE', [op.id]);
+      if (!courant || !['brouillon', 'soumis', 'valide'].includes(courant.dec_statut) ||
+          courant.statut === 'valide' || Number(courant.montant) !== Number(req.body?.montant) ||
+          Number(courant.montant) <= 0 || !courant.position_id) return false;
+      if (courant.sortie_physique_le) return courant.sortie_physique_le === date;
+      await tx.execute('UPDATE operations SET sortie_physique_le=? WHERE id=?', [date, op.id]);
+      await tx.execute(`
+        INSERT INTO audit_logs (table_name,record_id,action,details,user_id)
+        VALUES ('operations',?,'sortie_physique_declaree',?,?)
+      `, [op.id, JSON.stringify({ date, montant: courant.montant, position_id: courant.position_id }), req.user.id]);
+      await tx.execute(`
+        INSERT INTO notif_messages (user_id,type,titre,message,src_table,src_id)
+        SELECT id,'NOTIF_SORTIE_PHYSIQUE','Sortie physique à régulariser',?,'operations',?
+        FROM users WHERE actif=1 AND role IN ('dg','admin')
+      `, ['Décaissement n° '+op.id+' · '+courant.montant+' XAF · '+date, op.id]);
+      return true;
+    });
+    if (!result) return res.status(409).json({ error: 'Vérifiez le statut, le montant et la caisse puis actualisez.' });
+    res.json({ ok: true });
+  } catch (e) { next(e); }
+});
+
 router.put('/:id/soumettre', async (req, res) => {
   if (!await canWrite(req.user)) return res.status(403).json({ error: 'Rôle autorisé requis pour soumettre un décaissement' });
   const op = await getDecOrFail(req.params.id, res, req.user, { write: true }); if (!op) return;
@@ -2000,6 +2050,9 @@ router.put('/:id/annuler', async (req, res) => {
   }
   if (op.statut === 'annule') return res.status(400).json({ error: 'Déjà annulé' });
 
+  if (op?.sortie_physique_le && op.dec_statut !== 'paye') {
+    return res.status(409).json({ error: 'Une sortie physique déclarée doit être régularisée avant annulation.' });
+  }
   const { motif } = req.body;
   if (!motif || !String(motif).trim()) return res.status(400).json({ error: 'Motif d\'annulation obligatoire' });
 

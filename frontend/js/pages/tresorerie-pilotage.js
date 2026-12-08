@@ -370,7 +370,7 @@
     return `
       <section class="tp-tete">
         <div class="tp-carte tp-total">
-          <div class="tp-lbl-h">Trésorerie nette disponible</div>
+          <div class="tp-lbl-h">Trésorerie nette enregistrée</div>
           <div class="tp-grand"><span id="tp-total-val">0</span> XAF</div>
           <div class="tp-delta" id="tp-total-delta"></div>
         </div>
