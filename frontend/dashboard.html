@@ -12066,7 +12066,7 @@ async function loadPendingDec() {
       : ['brouillon', 'soumis', 'valide'].includes(statut)
       ? '<div class="text-slate-500">Sortie non déduite du solde SMI</div>' : '';
     const btnSortie = !o.sortie_physique_le && ['brouillon', 'soumis', 'valide'].includes(statut) &&
-      (hasRole('admin','dg') || (canSubmitDec() && Number(o.created_by) === Number(currentUser?.id)))
+      (consultationAdmin || (canSubmitDec() && Number(o.created_by) === Number(currentUser?.id)))
       ? `<button type="button" class="btn btn-secondary text-xs" onclick="declarerSortiePhysique(${Number(o.id)},${Number(o.montant)})">Déclarer la sortie physique</button>` : '';
     const btnSoumettre = statut === 'brouillon' && canSubmitDec() && Number(o.created_by) === Number(currentUser?.id)
       ? `<button onclick="decAction(${o.id},'soumettre')" class="btn btn-soumettre text-xs">Soumettre</button>` : '';
