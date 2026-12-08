@@ -4348,7 +4348,7 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
     </div>
 
     <div id="page-operations" class="fade-in hidden">
-      <p class="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-slate-800">
+      <p id="ops-vue-mouvement-aide" class="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-slate-800">
         <strong>Solde enregistré dans SMI.</strong> Une sortie physique saisie en brouillon ou encore en attente de règlement n’est pas déduite.
         Vérifiez le comptage de caisse et régularisez les sorties déjà effectuées avant d’utiliser ce solde.
       </p>
@@ -4363,7 +4363,7 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
             <button type="button" class="ops-workspace-link" data-ops-vue="journal" onclick="afficherVueOps('journal')">
               <span class="ops-workspace-title">Journal validé</span>
             </button>
-            <button type="button" onclick="openDecaissements()" class="ops-workspace-link">
+            <button type="button" data-ops-vue="decaissements" onclick="openDecaissements()" class="ops-workspace-link">
               <span class="ops-workspace-title">Décaissements</span>
             </button>
             <button type="button" onclick="showPage('rapprochement')" class="ops-workspace-link">
@@ -4398,23 +4398,9 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
 
       </section>
 
-      <!-- Vue d'ouverture : Position de trésorerie (PRD-tresorerie-pilotage-20261202).
-           Le journal ci-dessous devient la seconde vue, inchangé. -->
+      <!-- Chaque vue présente un seul espace de travail. -->
       <div id="ops-vue-tresorerie" class="mb-4"></div>
-      <div id="ops-vue-journal" class="hidden">
-
-      <!-- Anomalies : repliees, elles ne poussent plus le journal hors de
-           l'ecran (13 cartes avant le tableau, vu en production le 29/09/2026). -->
-      <details id="ops-sync-errors-panel" class="hidden ops-anomalies mb-4">
-        <summary class="ops-anomalies-tete">
-          <span class="text-xs font-bold uppercase tracking-wider text-amber-700">Éléments à vérifier</span>
-          <span id="ops-sync-errors-count" class="badge bg-amber-100 text-amber-700 border border-amber-200">0</span>
-          <span class="ops-pousse"></span>
-          <button type="button" onclick="event.preventDefault();event.stopPropagation();loadOperationSyncErrors()" class="btn btn-secondary text-xs py-1.5 px-3">Actualiser</button>
-        </summary>
-        <div id="ops-sync-errors-list" class="grid gap-2 mt-3"></div>
-      </details>
-
+      <div id="ops-vue-decaissements" class="hidden">
       <!-- File décaissements (workflow) -->
       <div id="dec-pending-section" class="hidden mb-4">
         <div class="flex items-center justify-between mb-2">
@@ -4447,6 +4433,21 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
           </table>
         </div>
       </div>
+
+      </div>
+      <div id="ops-vue-journal" class="hidden">
+
+      <!-- Anomalies : repliees, elles ne poussent plus le journal hors de
+           l'ecran (13 cartes avant le tableau, vu en production le 29/09/2026). -->
+      <details id="ops-sync-errors-panel" class="hidden ops-anomalies mb-4">
+        <summary class="ops-anomalies-tete">
+          <span class="text-xs font-bold uppercase tracking-wider text-amber-700">Éléments à vérifier</span>
+          <span id="ops-sync-errors-count" class="badge bg-amber-100 text-amber-700 border border-amber-200">0</span>
+          <span class="ops-pousse"></span>
+          <button type="button" onclick="event.preventDefault();event.stopPropagation();loadOperationSyncErrors()" class="btn btn-secondary text-xs py-1.5 px-3">Actualiser</button>
+        </summary>
+        <div id="ops-sync-errors-list" class="grid gap-2 mt-3"></div>
+      </details>
 
       <!-- Journal au centre, synthese a droite (reference Finora, 29/09/2026). -->
       <div class="ops-corps">
@@ -9537,14 +9538,12 @@ let opsOffset = 0, opsTotal = 0;
 let _opsActiveFilter = null;
 let _opsUseDefaultScope = true;
 
-/* Mouvements caisse/banque : deux vues dans la même page.
-   « Position de trésorerie » ouvre l'écran ; « Journal validé » garde le
-   journal tel qu'il était. Les cartes de la première vue ouvrent la seconde
-   déjà filtrée (PRD-tresorerie-pilotage-20261202). */
-let _opsVue = 'tresorerie';
+let _opsVue = 'journal';
 let _opsComptesCharges = false;
 function afficherVueOps(vue, options = {}) {
-  _opsVue = vue === 'journal' ? 'journal' : 'tresorerie';
+  _opsVue = ['journal', 'decaissements'].includes(vue) ? vue : 'tresorerie';
+  document.getElementById('ops-vue-decaissements')?.classList.toggle('hidden', _opsVue !== 'decaissements');
+  document.getElementById('ops-vue-mouvement-aide')?.classList.toggle('hidden', _opsVue === 'decaissements');
   document.getElementById('ops-vue-tresorerie')?.classList.toggle('hidden', _opsVue !== 'tresorerie');
   document.getElementById('ops-vue-journal')?.classList.toggle('hidden', _opsVue !== 'journal');
   document.querySelectorAll('#page-operations [data-ops-vue]').forEach(b => {
@@ -9556,12 +9555,12 @@ function afficherVueOps(vue, options = {}) {
     window.TalaTresorerie?.ouvrir(document.getElementById('ops-vue-tresorerie'), { api, actions: actionsTresorerie() });
     return false;
   }
+  if (_opsVue === 'decaissements') return false;
   chargerComptesJournal();
   if (!options.sansChargement) {
     if (_opsActiveFilter) setOpsFilter(_opsActiveFilter);
     else { opsOffset = 0; _opsUseDefaultScope = true; loadOperations(); }
   }
-  if (!options.skipPendingDec) loadPendingDec();
   loadOperationSyncErrors();
   return false;
 }
@@ -12012,8 +12011,8 @@ async function openDecaissements(approvalOnly = canApproveDec()) {
   if (title) title.textContent = approvalOnly ? 'Décaissements à approuver' : 'Décaissements non payés';
   const all = document.getElementById('dec-pending-all');
   if (all) all.hidden = !approvalOnly;
-  if (_activePage === 'operations') afficherVueOps('journal', { skipPendingDec: true });
-  else showPage('operations', { skipPendingDec: true, vueOps: 'journal' });
+  if (_activePage === 'operations') afficherVueOps('decaissements');
+  else showPage('operations', { vueOps: 'decaissements' });
   await loadPendingDec();
   document.getElementById('dec-pending-section')?.scrollIntoView({ behavior: 'auto', block: 'start' });
   return false;
