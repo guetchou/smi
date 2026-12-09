@@ -3740,7 +3740,7 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
       <!-- Trois satellites : le seuil, ce qui attend, et où est l'argent. -->
       <div class="tb-sat">
         <div class="card p-4 rounded-2xl">
-          <h3 class="font-semibold text-slate-900 text-sm mb-3">Solde et seuil minimum</h3>
+          <h3 class="font-semibold text-slate-900 text-sm mb-3">Solde de caisse</h3>
           <div class="tb-jauge">
             <div class="tb-j-w">
               <svg width="84" height="84" viewBox="0 0 84 84" aria-hidden="true">
@@ -3748,12 +3748,11 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
                 <circle id="jauge-seuil-arc" cx="42" cy="42" r="33" fill="none" stroke="var(--c-orange)" stroke-width="10"
                         stroke-dasharray="207.3" stroke-dashoffset="207.3" stroke-linecap="round" transform="rotate(-90 42 42)"/>
               </svg>
-              <span class="tb-j-m"><span><b id="jauge-seuil-pct" style="color:var(--c-orange)">—</b><span class="sr-only">de la caisse</span></span></span>
             </div>
             <div class="tb-j-l">
               Caisse<b id="kpi-solde">—</b>
-              <span style="display:block;margin-top:6px">Seuil<b id="jauge-seuil-valeur">—</b></span>
-              <span id="kpi-solde-alert" class="d"></span>
+              <span style="display:block;margin-top:6px">Seuil d’alerte<b id="jauge-seuil-valeur">—</b></span>
+              <span id="kpi-solde-alert" class="d" role="status"></span>
             </div>
           </div>
         </div>
@@ -3762,7 +3761,7 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
           <div id="role-home-view" class="min-w-0"></div>
         </div>
         <div class="card p-4 rounded-2xl">
-          <h3 class="font-semibold text-slate-900 text-sm mb-3">Positions de trésorerie</h3>
+          <h3 class="font-semibold text-slate-900 text-sm mb-3">Soldes par compte</h3>
           <div class="anneau-hote">
             <div class="chart-box chart-box-sm"><canvas id="chart-positions"></canvas></div>
             <div id="positions-total" class="anneau-centre hidden"><span class="valeur" id="positions-total-valeur">—</span></div>
@@ -4517,7 +4516,7 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
             </div>
           </div>
           <div class="card ops-positions">
-            <h3 class="text-sm font-bold text-slate-900">Positions de trésorerie</h3>
+            <h3 class="text-sm font-bold text-slate-900">Soldes par compte</h3>
             <div id="ops-positions-list"></div>
           </div>
         </aside>
@@ -7860,7 +7859,7 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
             <section class="treasury-panel treasury-panel-main">
               <div class="treasury-panel-header">
                 <div>
-                  <h3>Positions de trésorerie</h3>
+                  <h3>Soldes par compte</h3>
                   <p>Banques, caisses principales et caisses secondaires.</p>
                 </div>
                 <button type="button" onclick="openPosCreateModal()" class="btn btn-primary text-xs whitespace-nowrap">Ajouter une position</button>
@@ -10720,16 +10719,8 @@ async function refreshDashboard() {
       arc.setAttribute('stroke-dashoffset', String(CIRCONFERENCE * (1 - part)));
       arc.setAttribute('stroke', teinte);
     }
-    const pourcentage = document.getElementById('jauge-seuil-pct');
-    if (pourcentage) {
-      /* Le vrai rapport, sans plafond : l'arc est plein au-dela du seuil,
-         mais « 100 % » se lisait « pile au seuil » (12 365 000 pour 100 000). */
-      pourcentage.textContent = _seuilAlerte <= 0 ? 'Seuil non défini' : soldeCaisse < _seuilAlerte ? 'Sous le seuil' : 'Seuil respecté';
-      // « 12 365 % » debordait de l'anneau de 66 px.
-      pourcentage.style.fontSize = '';
-      pourcentage.style.color = teinte;
-    }
-    _majTete('jauge-seuil-valeur', fmt(_seuilAlerte));
+    _majTete('jauge-seuil-valeur', _seuilAlerte > 0 ? fmt(_seuilAlerte) : '—');
+    _majTete('kpi-solde-alert', _seuilAlerte > 0 && soldeCaisse < _seuilAlerte ? 'Solde sous le seuil d’alerte' : '');
   }
 
   // Chart évolution — barres arrondies + datalabels
