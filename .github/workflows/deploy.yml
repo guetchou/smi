@@ -108,11 +108,6 @@ jobs:
           sudo apt-get install --yes --no-install-recommends wkhtmltopdf
           wkhtmltopdf --version
 
-      - name: Cache navigateurs Playwright
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Validate concurrent salary advance writes
         run: node scripts/test_avances_concurrency_mysql.js
 
