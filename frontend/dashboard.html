@@ -4529,6 +4529,17 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
     <div id="page-salaires" class="fade-in hidden">
       <div data-payroll-workspace-nav="bulletins"></div>
 
+      <section class="rounded-xl border border-slate-200 bg-white p-5 mb-4" aria-labelledby="sal-cycle-title">
+        <div class="text-xs font-semibold text-slate-500">Cycle mensuel</div>
+        <h2 id="sal-cycle-title" class="text-2xl font-bold text-slate-900">Paie</h2>
+        <ol class="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-4" aria-label="Étapes de la paie">
+          <li class="rounded-lg border border-slate-200 p-3"><strong>Préparation</strong><div id="sal-cycle-preparation" class="text-xs text-slate-600 mt-1">—</div></li>
+          <li class="rounded-lg border border-slate-200 p-3"><strong>Contrôle</strong><div id="sal-cycle-control" class="text-xs text-slate-600 mt-1">—</div></li>
+          <li class="rounded-lg border border-slate-200 p-3"><strong>Validation</strong><div id="sal-cycle-validation" class="text-xs text-slate-600 mt-1">—</div></li>
+          <li class="rounded-lg border border-slate-200 p-3"><strong>Règlement et comptabilisation</strong><div id="sal-cycle-payment" class="text-xs text-slate-600 mt-1">—</div><div id="sal-cycle-dolibarr" class="text-xs text-slate-600 mt-1" role="status">—</div></li>
+        </ol>
+      </section>
+
       <!-- ① Barre de contrôle unique : période + workflow + taux -->
       <div class="sal-control-bar flex flex-wrap items-center justify-between gap-3 mb-4 px-4 py-3 bg-white rounded-xl border border-slate-200 shadow-sm">
         <!-- Sélecteur période + Actualiser -->
@@ -12933,7 +12944,13 @@ function initSalaires() {
   loadSalaires();
 }
 
+let salaryLoadId = 0;
 async function loadSalaires() {
+  const loadId = ++salaryLoadId;
+  for (const key of ['preparation', 'control', 'validation', 'payment', 'dolibarr']) {
+    document.getElementById('sal-cycle-' + key).textContent = '—';
+  }
+  document.getElementById('sal-cycle-title').textContent = 'Paie';
   const mois  = parseInt(document.getElementById('sal-mois').value);
   const annee = parseInt(document.getElementById('sal-annee').value);
 
@@ -12942,7 +12959,7 @@ async function loadSalaires() {
     api(`/salaires/rapport?mois=${mois}&annee=${annee}`),
     api('/salaires/taux')
   ]);
-  if (!data) return;
+  if (!data || loadId !== salaryLoadId) return;
   salairesRows = data.employes || [];
   getPayrollCycle().setRows(salairesRows);
 
@@ -12970,6 +12987,7 @@ async function loadSalaires() {
       `<span class="inline-flex items-center gap-1"><span class="font-medium text-slate-600">IRPP</span><span class="text-slate-500">0/${taux.irpp.taux_t2}/${taux.irpp.taux_t3}/${taux.irpp.taux_t4}%</span></span>`;
   }
   renderSalaryPeriodGate(data.periode_paie, mois, annee);
+  renderSalaryCycle(data, mois, annee, wfB, wfP, loadId);
 
   const typeBadge = {
     permanent : '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-700 border border-blue-200">Permanent</span>',
@@ -13115,6 +13133,38 @@ async function validerTousBulletins() {
 
 function salaryPeriodCanPay(periode) {
   return periode && ['validee_dg','paiement_en_cours','payee_partielle','rouverte_exception'].includes(periode.statut);
+}
+
+function renderSalaryCycle(data, mois, annee, drafts, paid, loadId) {
+  const period = data.periode_paie;
+  const approved = salaryPeriodCanPay(period);
+  const calculated = data.employes.filter(row => row.bulletin).length;
+  const missing = data.employes.length - calculated;
+  const set = (key, value) => { document.getElementById('sal-cycle-' + key).textContent = value; };
+  const month = new Intl.DateTimeFormat('fr', { month: 'long' }).format(new Date(annee, mois - 1, 1));
+  document.getElementById('sal-cycle-title').textContent = `Paie de ${month} ${annee}`;
+  set('preparation', `${calculated} bulletin(s) calculé(s)`);
+  set('control', missing || drafts ? `${missing} sans bulletin · ${drafts} en brouillon` : 'Aucun bulletin en brouillon');
+  set('validation', approved ? 'Période validée' : 'Validation DG en attente');
+  set('payment', `${paid} bulletin(s) payé(s) sur ${calculated}`);
+  if (!approved || !period?.id) {
+    set('dolibarr', 'Pièce Dolibarr après validation');
+    return;
+  }
+  if (!(isAdmin() || hasRole('finance', 'dg'))) {
+    set('dolibarr', 'Suivi Dolibarr dans Comptabilité générale');
+    return;
+  }
+  set('dolibarr', 'Vérification de la pièce Dolibarr…');
+  api(`/comptabilite/pieces-paie/${encodeURIComponent(period.id)}`, { silentStatuses: [403, 404, 409, 500, 502, 503, 504] })
+    .then(piece => {
+      if (loadId !== salaryLoadId) return;
+      set('dolibarr', piece?.ecrite === true ? `Pièce comptabilisée · ${piece.reference}`
+        : piece?.ecrite === false ? 'Pièce Dolibarr à comptabiliser' : 'Statut Dolibarr indisponible');
+    })
+    .catch(() => {
+      if (loadId === salaryLoadId) set('dolibarr', 'Statut Dolibarr indisponible');
+    });
 }
 
 function renderSalaryPeriodGate(periode, mois, annee) {
