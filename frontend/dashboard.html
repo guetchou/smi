@@ -4534,7 +4534,7 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
         <h2 id="sal-cycle-title" class="text-2xl font-bold text-slate-900">Paie</h2>
         <ol class="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-4" aria-label="Étapes de la paie">
           <li class="rounded-lg border border-slate-200 p-3"><strong>Préparation</strong><div id="sal-cycle-preparation" class="text-xs text-slate-600 mt-1">—</div></li>
-          <li class="rounded-lg border border-slate-200 p-3"><strong>Contrôle</strong><div id="sal-cycle-control" class="text-xs text-slate-600 mt-1">—</div></li>
+          <li class="rounded-lg border border-slate-200 p-3"><strong>Contrôle</strong><div id="sal-cycle-control" class="text-xs text-slate-600 mt-1">—</div><button id="sal-review-bulletins" type="button" class="hidden mt-2 text-xs font-semibold underline" onclick="reviewSalaryBulletins()">Voir les bulletins à contrôler</button></li>
           <li class="rounded-lg border border-slate-200 p-3"><strong>Validation</strong><div id="sal-cycle-validation" class="text-xs text-slate-600 mt-1">—</div></li>
           <li class="rounded-lg border border-slate-200 p-3"><strong>Règlement et comptabilisation</strong><div id="sal-cycle-payment" class="text-xs text-slate-600 mt-1">—</div><div id="sal-cycle-dolibarr" class="text-xs text-slate-600 mt-1" role="status">—</div></li>
         </ol>
@@ -4613,6 +4613,21 @@ body.dark .dc-track{background:#26364c}body.dark .dc-position-label,body.dark .d
           <div class="text-xs font-medium text-rose-500 mb-1">Reste à payer</div>
           <div id="sal-kpi-restant" class="text-lg font-bold text-rose-700 font-mono truncate">—</div>
         </div>
+      </div>
+
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h3 class="font-semibold text-slate-900">Bulletins de la période</h3>
+        <label class="flex items-center gap-2 text-sm">
+          Statut
+          <select id="sal-bulletin-filter" onchange="filterSalaryBulletins()" class="rounded-lg border border-slate-200 px-3 py-2">
+            <option value="">Tous les statuts</option>
+            <option value="a-traiter">À contrôler</option>
+            <option value="sans-bulletin">Sans bulletin</option>
+            <option value="brouillon">Brouillon</option>
+            <option value="valide">Validé</option>
+            <option value="paye">Payé</option>
+          </select>
+        </label>
       </div>
 
       <!-- ④ Barre d'actions secondaires (exports / documents) -->
@@ -12947,6 +12962,7 @@ function initSalaires() {
 let salaryLoadId = 0;
 async function loadSalaires() {
   const loadId = ++salaryLoadId;
+  document.getElementById('sal-review-bulletins').classList.add('hidden');
   for (const key of ['preparation', 'control', 'validation', 'payment', 'dolibarr']) {
     document.getElementById('sal-cycle-' + key).textContent = '—';
   }
@@ -13053,7 +13069,7 @@ async function loadSalaires() {
           : '';
 
       return `
-      <tr class="border-b border-slate-100 hover:bg-slate-50 transition-colors">
+      <tr data-bulletin-status="${b?.statut || 'sans-bulletin'}" class="border-b border-slate-100 hover:bg-slate-50 transition-colors">
         <td class="px-4 py-3 text-center">${checkbox}</td>
         <td class="px-4 py-3">
           <span class="font-semibold text-slate-800 text-sm">${e.nom} ${e.prenom}</span>
@@ -13076,6 +13092,7 @@ async function loadSalaires() {
       </tr>`;
     }).join('')
     : '<tr><td colspan="8" class="text-center py-12 text-slate-500">Aucun employé actif</td></tr>';
+  filterSalaryBulletins();
   updateSalairesSelectionUI();
 }
 
@@ -13135,6 +13152,41 @@ function salaryPeriodCanPay(periode) {
   return periode && ['validee_dg','paiement_en_cours','payee_partielle','rouverte_exception'].includes(periode.statut);
 }
 
+function filterSalaryBulletins() {
+  const filter = document.getElementById('sal-bulletin-filter').value;
+  const table = document.getElementById('sal-tbody');
+  const rows = [...table.querySelectorAll('tr[data-bulletin-status]')];
+  table.querySelector('[data-sal-filter-empty]')?.remove();
+  for (const row of rows) {
+    const status = row.dataset.bulletinStatus;
+    const matches = filter === 'a-traiter' ? ['brouillon', 'sans-bulletin'].includes(status) : status === filter;
+    row.hidden = Boolean(filter && !matches);
+  }
+  for (const row of rows.filter(row => row.hidden)) {
+    const selected = row.querySelector('input[type="checkbox"]:checked');
+    if (selected) {
+      selected.checked = false;
+      selected.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+  document.getElementById('sal-select-all').disabled = Boolean(filter);
+  if (rows.length && rows.every(row => row.hidden)) {
+    const empty = table.insertRow();
+    empty.dataset.salFilterEmpty = '';
+    const cell = empty.insertCell();
+    cell.colSpan = 8;
+    cell.className = 'text-center py-8 text-slate-500';
+    cell.textContent = 'Aucun bulletin pour ce filtre.';
+  }
+}
+
+function reviewSalaryBulletins() {
+  const filter = document.getElementById('sal-bulletin-filter');
+  filter.value = 'a-traiter';
+  filterSalaryBulletins();
+  filter.focus();
+}
+
 function renderSalaryCycle(data, mois, annee, drafts, paid, loadId) {
   const period = data.periode_paie;
   const approved = salaryPeriodCanPay(period);
@@ -13145,6 +13197,7 @@ function renderSalaryCycle(data, mois, annee, drafts, paid, loadId) {
   document.getElementById('sal-cycle-title').textContent = `Paie de ${month} ${annee}`;
   set('preparation', `${calculated} bulletin(s) calculé(s)`);
   set('control', missing || drafts ? `${missing} sans bulletin · ${drafts} en brouillon` : 'Aucun bulletin en brouillon');
+  document.getElementById('sal-review-bulletins').classList.toggle('hidden', !missing && !drafts);
   set('validation', approved ? 'Période validée' : 'Validation DG en attente');
   set('payment', `${paid} bulletin(s) payé(s) sur ${calculated}`);
   if (!approved || !period?.id) {
