@@ -7,6 +7,7 @@ const express = require('express');
 const db      = require('../database');
 const router  = express.Router();
 const { hasRole } = require('./auth');
+const { calculerItsAnnuel } = require('../services/its-2026');
 const { creerNotification, evaluerAlerteSoldes } = require('../services/notif');
 const {
   can,
@@ -1478,6 +1479,22 @@ ${bul.notes ? `<p style="margin-top:12px;font-size:12px;color:#64748b;font-style
 });
 
 // ─── Taux en vigueur (pour affichage dans les paramètres) ────────────────────
+
+router.post('/simulation-its-2026', (req, res) => {
+  if (!hasRole(req.user, ...RH_FINANCE_ROLES)) {
+    return res.status(403).json({ error: 'Accès à la simulation de paie refusé.' });
+  }
+
+  res.set('Cache-Control', 'no-store');
+  const { brutImposable, cotisationRetraite, parts, sousSmig } = req.body || {};
+  try {
+    const simulation = calculerItsAnnuel({ brutImposable, cotisationRetraite, parts, sousSmig });
+    return res.json({ exercice: 2026, ...simulation });
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return res.status(422).json({ error: 'Montants annuels, parts fiscales et statut SMIG requis.' });
+  }
+});
 
 router.get('/taux', (req, res) => {
   res.json(getTaux());
