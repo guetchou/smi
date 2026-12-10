@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { calculerItsAnnuel } = require('../backend/services/its-2026');
+const { calculerItsAnnuel, simulerBulletinIts } = require('../backend/services/its-2026');
 
 for (const [assiette, parts, annuel] of [
   [615000, 1, 1200],
@@ -24,22 +24,18 @@ test('Refuse un nombre de parts absent', () => {
 });
 
 test('Le bulletin simule produit une piece ITS equilibree', () => {
-  const { construire } = require('../backend/services/piece-paie');
-  const brut = 400000;
-  const retraite = 20000;
-  const camu = 9000;
-  const { equivalentMensuelAvantArrondi: its } = calculerItsAnnuel({
-    brutImposable: brut * 12, cotisationRetraite: retraite * 12, parts: 3, sousSmig: false,
+  const simulation = calculerItsAnnuel({
+    brutImposable: 4800000, cotisationRetraite: 240000, parts: 3, sousSmig: false,
   });
-  const net = brut - retraite - camu - its;
-  const piece = construire({ id: 1, annee: 2026, mois: 12 }, [{
-    brut, cnss_employe: retraite, camu_employe: camu, its, net_a_payer: net,
-    cnss_patronal: 80000, camu_patronal: 18000,
-  }]);
-  assert.equal(its, 15325);
-  assert.equal(net, 355675);
+  const mensuel = { mois: 12, brut: 400000, cnss_employe: 20000, camu_employe: 9000,
+    cnss_patronal: 80000, camu_patronal: 18000 };
+  const { bulletin, piece } = simulerBulletinIts(mensuel, simulation);
+  assert.equal(bulletin.its, 15325);
+  assert.equal(bulletin.net_a_payer, 355675);
   assert.equal(piece.total_debit, 498000);
   assert.equal(piece.total_credit, 498000);
   assert.equal(piece.equilibre, true);
-  assert.equal(piece.lignes.find(ligne => ligne.credit === its).libelle.slice(0, 10), 'ITS retenu');
+  assert.equal(piece.lignes.find(ligne => ligne.credit === bulletin.its).libelle.slice(0, 10), 'ITS retenu');
+  assert.throws(() => simulerBulletinIts({ ...mensuel, mois: 13 }, simulation), RangeError);
+  assert.throws(() => simulerBulletinIts({ ...mensuel, brut: 100 }, simulation), RangeError);
 });

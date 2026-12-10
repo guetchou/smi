@@ -24,4 +24,24 @@ function calculerItsAnnuel({ brutImposable, cotisationRetraite, parts, sousSmig 
   return { assiette, annuel, equivalentMensuelAvantArrondi: annuel / 12 };
 }
 
-module.exports = { calculerItsAnnuel };
+function simulerBulletinIts(mensuel, simulation) {
+  const { mois, brut, cnss_employe, camu_employe, cnss_patronal, camu_patronal } = mensuel || {};
+  const montants = [brut, cnss_employe, camu_employe, cnss_patronal, camu_patronal];
+  if (!Number.isInteger(mois) || mois < 1 || mois > 12 ||
+      montants.some(montant => !Number.isSafeInteger(montant) || montant < 0) || brut === 0) {
+    throw new RangeError('Mois, brut et cotisations mensuelles requis en FCFA entiers.');
+  }
+  const its = Math.round(simulation.equivalentMensuelAvantArrondi);
+  const total_retenues = cnss_employe + camu_employe + its;
+  if (total_retenues > brut) throw new RangeError('Les retenues depassent le brut mensuel.');
+  const bulletin = {
+    mois, annee: 2026, brut, cnss_employe, camu_employe, cnss_patronal, camu_patronal,
+    its, total_retenues, net_a_payer: brut - total_retenues,
+  };
+  const { construire } = require('./piece-paie');
+  const { lignes, total_debit, total_credit, equilibre, journal } =
+    construire({ id: 0, annee: 2026, mois }, [bulletin]);
+  return { bulletin, piece: { lignes, total_debit, total_credit, equilibre, journal } };
+}
+
+module.exports = { calculerItsAnnuel, simulerBulletinIts };

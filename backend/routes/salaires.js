@@ -7,7 +7,7 @@ const express = require('express');
 const db      = require('../database');
 const router  = express.Router();
 const { hasRole } = require('./auth');
-const { calculerItsAnnuel } = require('../services/its-2026');
+const { calculerItsAnnuel, simulerBulletinIts } = require('../services/its-2026');
 const { creerNotification, evaluerAlerteSoldes } = require('../services/notif');
 const {
   can,
@@ -1489,10 +1489,12 @@ router.post('/simulation-its-2026', (req, res) => {
   const { brutImposable, cotisationRetraite, parts, sousSmig } = req.body || {};
   try {
     const simulation = calculerItsAnnuel({ brutImposable, cotisationRetraite, parts, sousSmig });
-    return res.json({ exercice: 2026, ...simulation });
+    const mensuel = req.body?.mensuel;
+    const apercu = mensuel === undefined ? {} : simulerBulletinIts(mensuel, simulation);
+    return res.json({ exercice: 2026, ...simulation, ...apercu });
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
-    return res.status(422).json({ error: 'Montants annuels, parts fiscales et statut SMIG requis.' });
+    return res.status(422).json({ error: error.message });
   }
 });
 
