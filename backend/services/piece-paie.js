@@ -58,6 +58,7 @@ function sommes(bulletins) {
 function construire(periode, bulletins) {
   const s = sommes(bulletins);
   const m = libelleMois(periode);
+  const its = arrondi(bulletins.reduce((total, bulletin) => total + Number(bulletin.its || 0), 0));
   const lignes = [
     { compte: COMPTES.brut, libelle: `Salaires bruts ${m}`, debit: s.brut, credit: 0 },
     { compte: COMPTES.chargesPatronales, libelle: `CNSS part patronale ${m}`, debit: s.cnssPat, credit: 0 },
@@ -69,6 +70,7 @@ function construire(periode, bulletins) {
     { compte: COMPTES.camu, libelle: `CAMU part salariale ${m}`, debit: 0, credit: s.camuEmp },
     { compte: COMPTES.camu, libelle: `CAMU part patronale ${m}`, debit: 0, credit: s.camuPat },
     { compte: COMPTES.irpp, libelle: `IRPP retenu ${m}`, debit: 0, credit: s.irpp },
+    { compte: COMPTES.irpp, libelle: `ITS retenu ${m}`, debit: 0, credit: its },
   ].filter(l => l.debit > 0 || l.credit > 0);
   const debit = arrondi(lignes.reduce((t, l) => t + l.debit, 0));
   const credit = arrondi(lignes.reduce((t, l) => t + l.credit, 0));

@@ -13094,11 +13094,28 @@ async function payerSelectionBulletins() {
 }
 
 async function genererBulletins() {
+  if (Number(document.getElementById('sal-annee').value) === 2026) {
+    return showToast('Générez les bulletins 2026 individuellement pour indiquer la retenue ITS.', 'info');
+  }
   return getPayrollCycle().generateAll();
 }
 
 async function genererUnBulletin(employeId) {
-  return getPayrollCycle().generateOne(employeId);
+  const year = Number(document.getElementById('sal-annee').value);
+  if (year !== 2026) return getPayrollCycle().generateOne(employeId);
+  if (!(isAdmin() || hasRole('finance', 'dg'))) {
+    return showToast('La retenue ITS doit être confirmée par Finance ou le DG.', 'error');
+  }
+  const yearField = document.getElementById('sal-annee');
+  const monthField = document.getElementById('sal-mois');
+  const month = monthField.value;
+  const input = await showPrompt('Retenue ITS confirmée en FCFA', '0', 'Retenue ITS', 'Générer');
+  if (input == null || Number(yearField.value) !== year || monthField.value !== month) return;
+  const amount = input.trim();
+  if (!/^\d+$/.test(amount) || !Number.isSafeInteger(Number(amount))) {
+    return showToast('Saisissez un montant entier en FCFA.', 'error');
+  }
+  return getPayrollCycle().generateOne(employeId, Number(amount));
 }
 
 async function validerBulletin(bulletinId) {

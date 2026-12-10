@@ -39,7 +39,7 @@ async function periodesEcrivables() {
 }
 
 const bulletinsDe = periode => db.query(
-  'SELECT brut, cnss_employe, camu_employe, irpp, net_a_payer, retenue_avance, cnss_patronal, camu_patronal FROM bulletins_salaire WHERE periode_id = ? AND annule_at IS NULL',
+  'SELECT brut, cnss_employe, camu_employe, irpp, its_confirme AS its, net_a_payer, retenue_avance, cnss_patronal, camu_patronal FROM bulletins_salaire WHERE periode_id = ? AND annule_at IS NULL',
   [periode.id],
 );
 

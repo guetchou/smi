@@ -7,6 +7,7 @@ const express = require('express');
 const db      = require('../database');
 const router  = express.Router();
 const { hasRole } = require('./auth');
+const { calculerItsAnnuel, simulerBulletinIts } = require('../services/its-2026');
 const { creerNotification, evaluerAlerteSoldes } = require('../services/notif');
 const {
   can,
@@ -450,8 +451,11 @@ router.get('/rapport-comparatif', (req, res) => {
 // ─── Générer bulletins du mois ────────────────────────────────────────────────
 
 router.post('/generer', exiger(canRHFinance), (req, res) => {
-  const { mois, annee, employe_id } = req.body;
+  const { mois, annee, employe_id, retenues_its } = req.body;
   if (!mois || !annee) return res.status(400).json({ error: 'mois et annee requis' });
+  if (Number(annee) === 2026 && retenues_its === undefined) {
+    return res.status(422).json({ error: 'Retenue ITS confirmée requise pour les bulletins 2026.' });
+  }
 
   const taux  = getTaux();
   const where = employe_id
@@ -465,8 +469,8 @@ router.post('/generer', exiger(canRHFinance), (req, res) => {
     INSERT INTO bulletins_salaire
       (employe_id, mois, annee, salaire_base, prime_transport, prime_logement, autres_primes,
        brut, cnss_employe, camu_employe, irpp, total_retenues, net_imposable, net_a_payer,
-       cnss_patronal, camu_patronal, cout_total_employeur, lignes_custom, statut, created_by, updated_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'brouillon',?,datetime('now'))
+       cnss_patronal, camu_patronal, cout_total_employeur, lignes_custom, its_confirme, statut, created_by, updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'brouillon',?,datetime('now'))
     ON CONFLICT(employe_id, mois, annee) DO UPDATE SET
       salaire_base=excluded.salaire_base,
       prime_transport=excluded.prime_transport,
@@ -483,6 +487,7 @@ router.post('/generer', exiger(canRHFinance), (req, res) => {
       camu_patronal=excluded.camu_patronal,
       cout_total_employeur=excluded.cout_total_employeur,
       lignes_custom=excluded.lignes_custom,
+      its_confirme=excluded.its_confirme,
       updated_at=datetime('now')
     WHERE bulletins_salaire.statut = 'brouillon'
   `);
@@ -498,6 +503,24 @@ router.post('/generer', exiger(canRHFinance), (req, res) => {
     });
   }
 
+  const rubriquesCustom = getRubriquesPaieCustom();
+  const calculs = eligibles.map(e => {
+    const calc = calculer(e.salaire_base, {}, taux, rubriquesCustom, e.date_embauche || null);
+    return { e, calc, its: retenues_its?.[e.id] };
+  });
+  if (retenues_its !== undefined) {
+    if (!hasRole(req.user, 'finance', 'dg')) return res.status(403).json({ error: 'Finance ou DG requis.' });
+    if (Number(annee) !== 2026 || !retenues_its || typeof retenues_its !== 'object' || Array.isArray(retenues_its) ||
+        calculs.some(({ calc, its }) => !Number.isSafeInteger(its) || its < 0 || its > calc.net_a_payer + calc.irpp)) {
+      return res.status(422).json({ error: 'Une retenue ITS confirmée en FCFA est requise pour chaque bulletin 2026.' });
+    }
+    for (const { calc, its } of calculs) {
+      calc.total_retenues += its - calc.irpp;
+      calc.net_a_payer = calc.brut - calc.total_retenues;
+      calc.irpp = 0;
+    }
+  }
+
   // Créer ou récupérer la période de paie du mois
   let periodeId = null;
   try {
@@ -507,18 +530,17 @@ router.post('/generer', exiger(canRHFinance), (req, res) => {
     }
   } catch (_) {}
 
-  const rubriquesCustom = getRubriquesPaieCustom();
   const tx = db.transaction(() => {
-    for (const e of eligibles) {
-      const primes = { prime_transport: 0, prime_logement: 0, autres_primes: 0 };
-      const calc   = calculer(e.salaire_base, primes, taux, rubriquesCustom, e.date_embauche || null);
+    const verrou = db.prepare('SELECT its_confirme FROM bulletins_salaire WHERE employe_id = ? AND mois = ? AND annee = ?');
+    for (const { e, calc, its } of calculs) {
+      if (its == null && verrou.get(e.id, mois, annee)?.its_confirme != null) continue;
       upsert.run(
         e.id, mois, annee,
         e.salaire_base, 0, 0, 0,
         calc.brut, calc.cnss_employe, calc.camu_employe, calc.irpp,
         calc.total_retenues, calc.net_imposable, calc.net_a_payer,
         calc.cnss_patronal, calc.camu_patronal, calc.cout_total_employeur,
-        JSON.stringify(calc.lignes_custom || []),
+        JSON.stringify(calc.lignes_custom || []), its ?? null,
         req.user.id
       );
       // Stocker generated_by et periode_id sur les bulletins brouillon
@@ -894,7 +916,7 @@ function buildHtmlBulletin(bul, emp, opts = {}) {
 <table><tbody>
   ${ligneRet(`CNSS salarié (${cnssEmplPct}%)`, bul.cnss_employe)}
   ${ligneRet('CAMU salarié (2,25%)', bul.camu_employe)}
-  ${ligneRet('IRPP (barème progressif)', bul.irpp)}
+  ${bul.its_confirme == null ? ligneRet('IRPP (barème progressif)', bul.irpp) : ligneRet('ITS', bul.its_confirme)}
   ${bul.retenue_avance > 0 ? ligneRet('Retenue avance sur salaire', bul.retenue_avance, true) : ''}
   <tr class="total-row"><td style="padding:8px 10px">Total retenues</td><td style="text-align:right">—</td><td style="padding:8px 10px;text-align:right">${fmt(bul.total_retenues + (bul.retenue_avance || 0))}&nbsp;${devise}</td></tr>
 </tbody></table>
@@ -934,6 +956,8 @@ router.put('/bulletin/:id', exiger(canRHFinance, 'Rôle RH, Finance, DG ou Admin
   if (!bul) return res.status(404).json({ error: 'Bulletin introuvable' });
   if (bul.statut === 'valide') return res.status(403).json({ error: 'Bulletin validé — annulez-le d\'abord pour le modifier' });
   if (bul.statut === 'paye')   return res.status(403).json({ error: 'Bulletin payé, modification impossible' });
+
+  if (bul.its_confirme != null) return res.status(409).json({ error: 'Régénérer le bulletin avec une retenue ITS confirmée.' });
 
   const {
     prime_transport = bul.prime_transport,
@@ -1478,6 +1502,24 @@ ${bul.notes ? `<p style="margin-top:12px;font-size:12px;color:#64748b;font-style
 });
 
 // ─── Taux en vigueur (pour affichage dans les paramètres) ────────────────────
+
+router.post('/simulation-its-2026', (req, res) => {
+  if (!hasRole(req.user, ...RH_FINANCE_ROLES)) {
+    return res.status(403).json({ error: 'Accès à la simulation de paie refusé.' });
+  }
+
+  res.set('Cache-Control', 'no-store');
+  const { brutImposable, cotisationRetraite, parts, sousSmig } = req.body || {};
+  try {
+    const simulation = calculerItsAnnuel({ brutImposable, cotisationRetraite, parts, sousSmig });
+    const mensuel = req.body?.mensuel;
+    const apercu = mensuel === undefined ? {} : simulerBulletinIts(mensuel, simulation);
+    return res.json({ exercice: 2026, ...simulation, ...apercu });
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return res.status(422).json({ error: error.message });
+  }
+});
 
 router.get('/taux', (req, res) => {
   res.json(getTaux());
