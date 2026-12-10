@@ -22,3 +22,24 @@ for (const [assiette, parts, annuel] of [
 test('Refuse un nombre de parts absent', () => {
   assert.throws(() => calculerItsAnnuel({ brutImposable: 5000000, cotisationRetraite: 200000, sousSmig: false }), RangeError);
 });
+
+test('Le bulletin simule produit une piece ITS equilibree', () => {
+  const { construire } = require('../backend/services/piece-paie');
+  const brut = 400000;
+  const retraite = 20000;
+  const camu = 9000;
+  const { equivalentMensuelAvantArrondi: its } = calculerItsAnnuel({
+    brutImposable: brut * 12, cotisationRetraite: retraite * 12, parts: 3, sousSmig: false,
+  });
+  const net = brut - retraite - camu - its;
+  const piece = construire({ id: 1, annee: 2026, mois: 12 }, [{
+    brut, cnss_employe: retraite, camu_employe: camu, its, net_a_payer: net,
+    cnss_patronal: 80000, camu_patronal: 18000,
+  }]);
+  assert.equal(its, 15325);
+  assert.equal(net, 355675);
+  assert.equal(piece.total_debit, 498000);
+  assert.equal(piece.total_credit, 498000);
+  assert.equal(piece.equilibre, true);
+  assert.equal(piece.lignes.find(ligne => ligne.credit === its).libelle.slice(0, 10), 'ITS retenu');
+});
