@@ -453,6 +453,9 @@ router.get('/rapport-comparatif', (req, res) => {
 router.post('/generer', exiger(canRHFinance), (req, res) => {
   const { mois, annee, employe_id, retenues_its } = req.body;
   if (!mois || !annee) return res.status(400).json({ error: 'mois et annee requis' });
+  if (Number(annee) === 2026 && retenues_its === undefined) {
+    return res.status(422).json({ error: 'Retenue ITS confirmée requise pour les bulletins 2026.' });
+  }
 
   const taux  = getTaux();
   const where = employe_id

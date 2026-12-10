@@ -231,7 +231,7 @@
       return true;
     }
 
-    async function generateOne(employeeId) {
+    async function generateOne(employeeId, its) {
       requireRequest();
       const { mois, annee } = currentPeriod();
       const result = await request('/salaires/generer', {
@@ -239,7 +239,8 @@
         body: JSON.stringify({
           mois: Number.parseInt(mois, 10),
           annee: Number.parseInt(annee, 10),
-          employe_id: employeeId
+          employe_id: employeeId,
+          ...(its === undefined ? {} : { retenues_its: { [employeeId]: its } })
         })
       });
       if (!result) return false;
