@@ -26,4 +26,10 @@ assert(translated.includes("updated_at=IF(bulletins_salaire.statut='brouillon', 
 const runnerSource = fs.readFileSync(path.join(__dirname, '..', 'backend/mysql_sync_runner.js'), 'utf8');
 assert(runnerSource.includes('decimalNumbers: true'), 'MySQL DECIMAL values must be returned as numbers for payroll arithmetic');
 
+const routeSource = fs.readFileSync(path.join(__dirname, '..', 'backend/routes/salaires.js'), 'utf8');
+const upsert = routeSource.match(/const upsert = db\.prepare\(\x60([\s\S]*?)\x60\);/);
+assert(upsert, 'Requete du parcours reel introuvable');
+const actual = translate(upsert[1]);
+assert(!/ON\s+CONFLICT/i.test(actual));
+assert(actual.includes("its_confirme=IF(bulletins_salaire.statut='brouillon', VALUES(its_confirme), its_confirme)"));
 console.log('OK - payroll MySQL upsert translation');

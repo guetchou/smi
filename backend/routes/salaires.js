@@ -487,7 +487,6 @@ router.post('/generer', exiger(canRHFinance), (req, res) => {
       its_confirme=excluded.its_confirme,
       updated_at=datetime('now')
     WHERE bulletins_salaire.statut = 'brouillon'
-      AND (bulletins_salaire.its_confirme IS NULL OR excluded.its_confirme IS NOT NULL)
   `);
 
   // Séparer les agents sans salaire (bloqués) des agents éligibles
@@ -529,7 +528,9 @@ router.post('/generer', exiger(canRHFinance), (req, res) => {
   } catch (_) {}
 
   const tx = db.transaction(() => {
+    const verrou = db.prepare('SELECT its_confirme FROM bulletins_salaire WHERE employe_id = ? AND mois = ? AND annee = ?');
     for (const { e, calc, its } of calculs) {
+      if (its == null && verrou.get(e.id, mois, annee)?.its_confirme != null) continue;
       upsert.run(
         e.id, mois, annee,
         e.salaire_base, 0, 0, 0,
