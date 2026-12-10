@@ -3637,6 +3637,7 @@ function migratePeriodesPaieEtRH() {
 
   // Lien bulletins → période de paie
   addColumnIfMissing('bulletins_salaire', 'periode_id', 'INTEGER');
+  addColumnIfMissing('bulletins_salaire', 'its_confirme', 'INTEGER');
 
   // Congés maladie compteur séparé
   addColumnIfMissing('employes', 'conges_maladie_droit',  'REAL DEFAULT 15');
